@@ -4,7 +4,11 @@ import java.util.List;
 import team.terrafirmagreg.exporter.contract.id.EntryKind;
 import team.terrafirmagreg.exporter.contract.ref.TaggedReference;
 
-public record Interaction(EntryKind kind, String id, Integer amount, Float chance, List<TaggedReference> alternatives) {
+public record Interaction(
+        EntryKind kind, String id, Integer amount, Float chance, List<TaggedReference> alternatives, String paint) {
+
+    public static final String PAINT_CONTENT = "content";
+
     public Interaction {
         if (kind == null) {
             kind = EntryKind.ITEM;
@@ -22,5 +26,13 @@ public record Interaction(EntryKind kind, String id, Integer amount, Float chanc
 
     public Interaction(EntryKind kind, String id, Integer amount, Float chance) {
         this(kind, id, amount, chance, null);
+    }
+
+    public Interaction(EntryKind kind, String id, Integer amount, Float chance, List<TaggedReference> alternatives) {
+        this(kind, id, amount, chance, alternatives, null);
+    }
+
+    public Interaction withPaint(String paint) {
+        return new Interaction(kind, id, amount, chance, alternatives, paint);
     }
 }

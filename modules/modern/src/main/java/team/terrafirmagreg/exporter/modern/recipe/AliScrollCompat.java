@@ -206,10 +206,7 @@ final class AliScrollCompat {
                                 options.size() == 1 ? 0 : (int) (System.currentTimeMillis() / 1000 % options.size());
                         if (options.get(index) instanceof AliLootOptionAccessor option) {
                             Tips tooltip = lootTooltip(option.gameExporter$entry());
-                            if (!tooltip.lines().isEmpty()) {
-                                el.put("tooltip", tooltip.lines());
-                            }
-                            if (!tooltip.components().isEmpty()) {
+                            if (!tooltip.empty()) {
                                 el.put("tooltipComponents", tooltip.components());
                             }
                         }
@@ -262,23 +259,24 @@ final class AliScrollCompat {
         el.put("pin", true);
         el.put("ref", new TaggedReference(ReferenceKind.ENTITY, entityId.toString()));
         Tips tooltip = spawnTooltip(loot.gameExporter$lootTable());
-        if (!tooltip.lines().isEmpty()) {
-            el.put("tooltip", tooltip.lines());
-        }
-        if (!tooltip.components().isEmpty()) {
+        if (!tooltip.empty()) {
             el.put("tooltipComponents", tooltip.components());
         }
         return el;
     }
 
-    private record Tips(List<String> lines, List<DumpText> components) {}
+    private record Tips(List<DumpText> components) {
+        boolean empty() {
+            return components.isEmpty();
+        }
+    }
 
     private static Tips spawnTooltip(IDataNode lootTable) {
         List<TooltipLine> lines;
         try {
             lines = TooltipGuard.call(() -> GenericUtils.getSpawnTooltip(lootTable));
         } catch (Throwable t) {
-            return new Tips(List.of(), List.of());
+            return new Tips(List.of());
         }
         return toTips(lines);
     }
@@ -293,29 +291,24 @@ final class AliScrollCompat {
                     TooltipUtils.getStyle(),
                     TooltipUtils.getNumberOptions()));
         } catch (Throwable t) {
-            return new Tips(List.of(), List.of());
+            return new Tips(List.of());
         }
         return toTips(lines);
     }
 
     private static Tips toTips(List<TooltipLine> lines) {
         if (lines == null) {
-            return new Tips(List.of(), List.of());
+            return new Tips(List.of());
         }
-        List<String> texts = new ArrayList<>(lines.size());
         List<DumpText> components = new ArrayList<>(lines.size());
         for (TooltipLine line : lines) {
             if (line instanceof TooltipLine.Text text) {
-                String s = EmiTextLines.styledToString(text.component());
-                if (s != null) {
-                    texts.add(s);
-                }
                 DumpText component = DumpTexts.ofStyled(text.component());
                 if (component != null) {
                     components.add(component);
                 }
             }
         }
-        return new Tips(List.copyOf(texts), List.copyOf(components));
+        return new Tips(List.copyOf(components));
     }
 }

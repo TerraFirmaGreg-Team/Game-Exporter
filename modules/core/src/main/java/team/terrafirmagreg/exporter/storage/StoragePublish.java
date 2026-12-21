@@ -1,11 +1,14 @@
 package team.terrafirmagreg.exporter.storage;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.TreeMap;
 import lombok.experimental.UtilityClass;
 import team.terrafirmagreg.exporter.config.pack.Storage;
 import team.terrafirmagreg.exporter.contract.dto.manifest.PackInfo;
+import team.terrafirmagreg.exporter.dump.io.DumpJson;
 import team.terrafirmagreg.exporter.engine.run.RunScope;
 import team.terrafirmagreg.exporter.engine.spec.ExportSpec;
 import team.terrafirmagreg.exporter.storage.local.LocalStorage;
@@ -16,7 +19,13 @@ import team.terrafirmagreg.exporter.util.ExportLog;
 public class StoragePublish {
     private static final ExportLog.Tagged LOG = ExportLog.tagged("storage");
 
-    public static void run(Storage storage, ExportSpec request, Path dumpRoot, RunScope scope) {
+    public static void run(Storage storage, ExportSpec request, Path dumpRoot, RunScope scope) throws IOException {
+        String path = System.getenv("EXPORT_PUBLISHED_SNAPSHOT_FILE");
+        run(storage, request, dumpRoot, scope, path == null || path.isBlank() ? null : Path.of(path));
+    }
+
+    static void run(Storage storage, ExportSpec request, Path dumpRoot, RunScope scope, Path receipt)
+            throws IOException {
         StorageOptions options = StorageOptions.of(storage);
         if (!options.enabled()) {
             LOG.info("disabled (storage.type=off)");
@@ -28,10 +37,11 @@ public class StoragePublish {
             return;
         }
         String segment = segment(pack);
+        StorageSync.Stats stats;
         try {
             StorageTarget target = target(options);
             LOG.info("storage {} -> {}/{}: syncing", options.type(), pack.id(), segment);
-            StorageSync.Stats stats = StorageSync.sync(target, new StorageJob(dumpRoot, pack.id(), segment, options));
+            stats = StorageSync.sync(target, new StorageJob(dumpRoot, pack.id(), segment, options));
             scope.metrics().record("storageUploaded", stats.uploaded());
             scope.metrics().record("storageSkipped", stats.skipped());
             scope.metrics().record("storageDeleted", stats.deleted());
@@ -46,9 +56,22 @@ public class StoragePublish {
                     stats.deleted(),
                     stats.bytes(),
                     ops(target.requestCounts()));
+        } catch (PackVersionMismatchException e) {
+            scope.metrics().record("storageError", 1L);
+            throw e;
         } catch (Exception e) {
             scope.metrics().record("storageError", 1L);
             LOG.warn("storage sync failed: {}", e.toString());
+            return;
+        }
+        if (receipt != null) {
+            Map<String, String> snapshot = new TreeMap<>();
+            snapshot.put("id", pack.id());
+            snapshot.put("version", segment);
+            snapshot.put("revision", stats.revision());
+            snapshot.put("index", stats.index());
+            if (!stats.latest()) snapshot.put("pin", segment);
+            Files.write(receipt, DumpJson.toCanonicalJsonBytes(snapshot));
         }
     }
 

@@ -3,14 +3,12 @@ package team.terrafirmagreg.exporter.assets.lang;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import lombok.experimental.UtilityClass;
-import team.terrafirmagreg.exporter.dump.io.DumpJson;
 import team.terrafirmagreg.exporter.util.ExportLog;
 import team.terrafirmagreg.exporter.util.snbt.SnbtFiles;
 import tools.jackson.databind.JsonNode;
@@ -66,21 +64,6 @@ public class LangKeySource {
             ExportLog.warn("failed reading lang lines {}", file, e);
             return Set.of();
         }
-        return Set.copyOf(into.keySet());
-    }
-
-    public static Set<String> jsonKeys(Reader reader) throws IOException {
-        Map<String, Object> into = new Object2ObjectLinkedOpenHashMap<>();
-        JsonNode element = DumpJson.readGameTree(reader);
-        if (element != null && element.isObject()) {
-            LangMerge.mergeJsonObject(into, (ObjectNode) element);
-        }
-        return Set.copyOf(into.keySet());
-    }
-
-    public static Set<String> lineKeys(BufferedReader reader) throws IOException {
-        Map<String, Object> into = new Object2ObjectLinkedOpenHashMap<>();
-        LangMerge.mergeLangLines(into, reader);
         return Set.copyOf(into.keySet());
     }
 }

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,6 +18,7 @@ import team.terrafirmagreg.exporter.contract.text.DisplayFill;
 import team.terrafirmagreg.exporter.contract.text.DumpText;
 import team.terrafirmagreg.exporter.contract.text.LangAdditions;
 import team.terrafirmagreg.exporter.dump.DumpLayout;
+import team.terrafirmagreg.exporter.dump.io.NdjsonFiles;
 import team.terrafirmagreg.exporter.engine.spec.options.ModIdFilter;
 
 class LangDumpTest {
@@ -58,7 +60,7 @@ class LangDumpTest {
     }
 
     @Test
-    void nonEnglishDropsCanonicalDuplicates(@TempDir Path dir) throws IOException {
+    void nonEnglishKeepsCanonicalDuplicates(@TempDir Path dir) throws IOException {
         LangSource source = source(
                 Map.of(
                         "en_us", Map.of("k.a", "A", "k.shared", "Same"),
@@ -67,8 +69,8 @@ class LangDumpTest {
         LangWrite written = LangDump.writeAssetLang(
                 new DumpLayout(dir), List.of("en_us", "ru_ru"), List.of(source), ModIdFilter.allowAll());
         assertEquals(Map.of("k.a", "A", "k.shared", "Same"), written.langs().get("en_us"));
-        assertEquals(Map.of("k.a", "А"), written.langs().get("ru_ru"));
-        assertEquals(3, written.keys());
+        assertEquals(Map.of("k.a", "А", "k.shared", "Same"), written.langs().get("ru_ru"));
+        assertEquals(4, written.keys());
     }
 
     @Test
@@ -89,8 +91,24 @@ class LangDumpTest {
                 null,
                 null);
         assertEquals("Яблоко", written.langs().get("ru_ru").get("k.a"));
-        assertFalse(written.langs().get("ru_ru").containsKey("k.ref"));
+        assertEquals("RefName", written.langs().get("ru_ru").get("k.ref"));
         assertEquals("RefName", written.langs().get("en_us").get("k.ref"));
+    }
+
+    @Test
+    void keybindsWriteSortedV2StringRows(@TempDir Path dir) throws IOException {
+        Map<String, String> keybinds = new LinkedHashMap<>();
+        keybinds.put("key.test.zed", "Zed");
+        keybinds.put("key.test.alpha", "Alpha");
+
+        LangDump.writeKeybinds(new DumpLayout(dir), keybinds);
+
+        Path file = dir.resolve("keybinds.ndjson");
+        assertEquals(Map.of("key.test.alpha", "Alpha", "key.test.zed", "Zed"), NdjsonFiles.strings(file));
+        List<String> lines = NdjsonFiles.rawLines(file);
+        assertEquals("{\"$v\":2,\"shape\":\"rows\",\"kind\":\"strings\"}", lines.getFirst());
+        assertEquals("{\"id\":\"key.test.alpha\",\"v\":\"Alpha\"}", lines.get(1));
+        assertEquals("{\"id\":\"key.test.zed\",\"v\":\"Zed\"}", lines.get(2));
     }
 
     @Test

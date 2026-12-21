@@ -1,6 +1,7 @@
 package team.terrafirmagreg.exporter.modern.recipe;
 
 import dev.emi.emi.api.recipe.EmiRecipe;
+import dev.emi.emi.api.recipe.EmiRecipeCategory;
 import dev.emi.emi.api.widget.*;
 import dev.emi.emi.api.widget.Widget;
 import java.util.ArrayList;
@@ -10,6 +11,7 @@ import lombok.experimental.UtilityClass;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
+import team.terrafirmagreg.exporter.contract.text.ConcatRecovery;
 import team.terrafirmagreg.exporter.contract.text.DumpText;
 import team.terrafirmagreg.exporter.data.recipe.capture.CardWidget;
 import team.terrafirmagreg.exporter.data.recipe.capture.Interaction;
@@ -17,11 +19,20 @@ import team.terrafirmagreg.exporter.modern.mixin.EmiAnimatedTextureAccessor;
 import team.terrafirmagreg.exporter.modern.mixin.EmiTextWidgetAccessor;
 import team.terrafirmagreg.exporter.modern.mixin.EmiTextureWidgetAccessor;
 import team.terrafirmagreg.exporter.modern.text.DumpTexts;
+import team.terrafirmagreg.exporter.util.ExportLog;
 
 @UtilityClass
 class EmiWidgetCapture {
 
-    public static Result capture(EmiRecipe recipe) {
+    private static final ExportLog.WarnCap WARN = ExportLog.warnCapped(10);
+
+    public static Result capture(EmiRecipe recipe, long concatFrom) {
+        try (ConcatRecovery.Context _ = ConcatRecovery.openAt(concatFrom)) {
+            return captureScoped(recipe);
+        }
+    }
+
+    private static Result captureScoped(EmiRecipe recipe) {
         try {
             CapturingWidgetHolder holder =
                     new CapturingWidgetHolder(recipe.getDisplayWidth(), recipe.getDisplayHeight());
@@ -42,13 +53,29 @@ class EmiWidgetCapture {
                     EmiWidgetProbe.appendCandidates(candidates, recipe.getOutputs(), "output");
                     EmiWidgetProbe.appendCandidates(candidates, recipe.getCatalysts(), "catalyst");
                 }
-                List<CardWidget> probed =
-                        candidates.isEmpty() ? List.of() : EmiWidgetProbe.probe(recipe, widget, candidates);
+                List<CardWidget> probed = candidates.isEmpty() ? List.of() : EmiWidgetProbe.probe(widget, candidates);
                 out.addAll(probed);
             }
             return new Result(List.copyOf(out), List.copyOf(holder.widgets()));
+        } catch (VirtualMachineError e) {
+            throw e;
         } catch (Throwable t) {
+            WARN.warn("widget capture failed for {}: {}", describe(recipe), t.toString());
             return new Result(List.of(), List.of());
+        }
+    }
+
+    private static String describe(EmiRecipe recipe) {
+        if (recipe == null) {
+            return "?";
+        }
+        String name = recipe.getClass().getName();
+        try {
+            EmiRecipeCategory category = recipe.getCategory();
+            ResourceLocation id = category == null ? null : category.getId();
+            return name + " category=" + (id != null ? id : String.valueOf(category));
+        } catch (Throwable t) {
+            return name;
         }
     }
 
@@ -72,9 +99,8 @@ class EmiWidgetCapture {
                     interaction);
         }
         CapturingWidgetHolder.Extra extra = extras.get(widget);
-        EmiTextLines.TooltipData tooltipData = EmiTextLines.tooltipData(widget, bounds);
-        List<String> tooltip = tooltipData.lines();
-        List<DumpText> tooltipComponents = tooltipData.components();
+        List<DumpText> tooltipComponents =
+                EmiTextLines.tooltipData(widget, bounds).components();
         if (widget instanceof TextureWidget texture) {
             EmiTextureWidgetAccessor access = (EmiTextureWidgetAccessor) texture;
             ResourceLocation id = access.gameExporter$texture();
@@ -92,14 +118,11 @@ class EmiWidgetCapture {
                 endToStart = animated.gameExporter$endToStart();
                 fullToEmpty = animated.gameExporter$fullToEmpty();
             }
-            return new CardWidget(
+            return CardWidget.texture(
                     bounds.x(),
                     bounds.y(),
                     bounds.width(),
                     bounds.height(),
-                    time == null ? "texture" : "animated",
-                    null,
-                    null,
                     id.toString(),
                     access.gameExporter$u(),
                     access.gameExporter$v(),
@@ -111,10 +134,6 @@ class EmiWidgetCapture {
                     fullToEmpty,
                     access.gameExporter$textureWidth(),
                     access.gameExporter$textureHeight(),
-                    tooltip,
-                    null,
-                    null,
-                    null,
                     tooltipComponents);
         }
         if (widget instanceof TextWidget text) {
@@ -127,30 +146,19 @@ class EmiWidgetCapture {
                     component = DumpTexts.ofStyled(source);
                 }
             }
+            if (component == null) {
+                component = DumpTexts.translatedOrNull(value);
+            }
             Integer color = extra == null ? null : extra.color();
-            if (value == null && tooltip.isEmpty() && component == null) {
+            if (value == null && tooltipComponents.isEmpty() && component == null) {
                 return null;
             }
-            return new CardWidget(
+            return CardWidget.text(
                     bounds.x(),
                     bounds.y(),
                     bounds.width(),
                     bounds.height(),
-                    "text",
-                    null,
                     value,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    tooltip,
                     component,
                     color,
                     ((EmiTextWidgetAccessor) text).gameExporter$shadow(),

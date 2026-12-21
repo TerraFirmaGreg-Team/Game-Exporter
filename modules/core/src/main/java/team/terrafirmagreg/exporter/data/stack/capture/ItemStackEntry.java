@@ -17,6 +17,7 @@ public record ItemStackEntry(
         List<DumpText> tooltip,
         Map<String, List<DumpText>> tooltipMods,
         String langKey,
+        String displayKey,
         JsonNode tag)
         implements StackEntry {
     public ItemStackEntry {
@@ -27,11 +28,21 @@ public record ItemStackEntry(
     }
 
     public static ItemStackEntry of(
+            String id,
+            String item,
+            List<DumpText> tooltip,
+            Map<String, List<DumpText>> tooltipMods,
+            String langKey,
+            String displayKey) {
+        return new ItemStackEntry(id, EntryKind.ITEM, item, tooltip, tooltipMods, langKey, displayKey, null);
+    }
+
+    public static ItemStackEntry of(
             String id, String item, List<DumpText> tooltip, Map<String, List<DumpText>> tooltipMods, String langKey) {
-        return new ItemStackEntry(id, EntryKind.ITEM, item, tooltip, tooltipMods, langKey, null);
+        return of(id, item, tooltip, tooltipMods, langKey, null);
     }
 
     public static ItemStackEntry of(String id, String item, List<DumpText> tooltip, String langKey) {
-        return of(id, item, tooltip, Map.of(), langKey);
+        return of(id, item, tooltip, Map.of(), langKey, null);
     }
 }

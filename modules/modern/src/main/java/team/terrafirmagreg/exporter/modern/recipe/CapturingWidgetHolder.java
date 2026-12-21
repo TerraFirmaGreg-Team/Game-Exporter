@@ -71,7 +71,7 @@ final class CapturingWidgetHolder implements WidgetHolder {
         if (text != null) {
             String s = text.getString();
             if (s != null && !s.isBlank()) {
-                extras.put(widget, Extra.component(s, DumpTexts.of(text), color));
+                extras.put(widget, Extra.component(s, DumpTexts.orTranslate(DumpTexts.of(text)), color));
             }
         }
         return widget;
@@ -83,7 +83,12 @@ final class CapturingWidgetHolder implements WidgetHolder {
         String s = EmiTextLines.formattedToString(text);
         if (s != null) {
             Component source = DumpTexts.componentOf(text);
-            extras.put(widget, source != null ? Extra.component(s, DumpTexts.ofStyled(source), color) : Extra.text(s));
+            if (source != null) {
+                extras.put(widget, Extra.component(s, DumpTexts.ofStyled(source), color));
+            } else {
+                DumpText node = DumpTexts.textOrKey(s);
+                extras.put(widget, DumpTexts.keyed(node) ? Extra.component(s, node, color) : Extra.text(s));
+            }
         }
         return widget;
     }

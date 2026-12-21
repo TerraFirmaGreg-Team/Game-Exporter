@@ -6,7 +6,6 @@ import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
-import java.util.Objects;
 import lombok.experimental.UtilityClass;
 import team.terrafirmagreg.exporter.dump.io.DumpJson;
 import team.terrafirmagreg.exporter.util.Io;
@@ -52,12 +51,5 @@ public class LangMerge {
             }
             into.put(line.substring(0, eq).trim(), line.substring(eq + 1));
         }
-    }
-
-    public static void dropSameAsCanonical(Map<String, String> strings, Map<String, String> canonical) {
-        if (strings == null || canonical == null || canonical.isEmpty()) {
-            return;
-        }
-        strings.entrySet().removeIf(e -> Objects.equals(canonical.get(e.getKey()), e.getValue()));
     }
 }

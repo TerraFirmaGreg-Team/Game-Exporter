@@ -140,53 +140,30 @@ class EmiModularTips {
 
     private static void emitRegions(List<ClientTooltipComponent>[] tips, int gw, int gh) {
         boolean[] seen = new boolean[gw * gh];
+        boolean[] present = presentCells(tips);
         for (int i = 0; i < tips.length; i++) {
-            if (tips[i] == null || seen[i]) {
+            if (!present[i] || seen[i]) {
                 continue;
             }
-            List<EmiWidgetProbe.Sig> sig = EmiWidgetProbe.signature(tips[i]);
-            int minX = Integer.MAX_VALUE;
-            int minY = Integer.MAX_VALUE;
-            int maxX = Integer.MIN_VALUE;
-            int maxY = Integer.MIN_VALUE;
-            List<Integer> stack = new ArrayList<>();
-            stack.add(i);
-            seen[i] = true;
-            while (!stack.isEmpty()) {
-                int c = stack.remove(stack.size() - 1);
-                int cx = c % gw;
-                int cy = c / gw;
-                minX = Math.min(minX, cx);
-                minY = Math.min(minY, cy);
-                maxX = Math.max(maxX, cx);
-                maxY = Math.max(maxY, cy);
-                for (int dy = -1; dy <= 1; dy++) {
-                    for (int dx = -1; dx <= 1; dx++) {
-                        int nx = cx + dx;
-                        int ny = cy + dy;
-                        if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) {
-                            continue;
-                        }
-                        int n = ny * gw + nx;
-                        if (tips[n] != null
-                                && !seen[n]
-                                && EmiWidgetProbe.signature(tips[n]).equals(sig)) {
-                            seen[n] = true;
-                            stack.add(n);
-                        }
-                    }
-                }
-            }
-            int w = (maxX - minX + 1) * STEP;
-            int h = (maxY - minY + 1) * STEP;
+            GridFlood.Region region = GridFlood.flood(present, seen, i, gw, gh, j -> EmiWidgetProbe.signature(tips[j]));
+            int w = (region.maxX() - region.minX() + 1) * STEP;
+            int h = (region.maxY() - region.minY() + 1) * STEP;
             if (w < MIN_REGION || h < MIN_REGION) {
                 continue;
             }
             EmiTextLines.TooltipData data = EmiTextLines.tooltipData(tips[i]);
-            if (data.lines().isEmpty() && data.components().isEmpty()) {
+            if (data.components().isEmpty()) {
                 continue;
             }
-            SceneCapture.recordTip(CardWidget.tip(minX * STEP, minY * STEP, w, h, data.lines(), data.components()));
+            SceneCapture.recordTip(CardWidget.tip(region.minX() * STEP, region.minY() * STEP, w, h, data.components()));
         }
+    }
+
+    private static boolean[] presentCells(List<ClientTooltipComponent>[] tips) {
+        boolean[] present = new boolean[tips.length];
+        for (int i = 0; i < tips.length; i++) {
+            present[i] = tips[i] != null;
+        }
+        return present;
     }
 }

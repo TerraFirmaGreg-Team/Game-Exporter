@@ -26,18 +26,17 @@ public class TagDump {
         for (Map.Entry<String, TagEntry> e : tags.entrySet()) {
             Parsed parsed = parse(e.getKey());
             TagEntry tagEntry = e.getValue();
-            String id =
-                    tagEntry != null && tagEntry.id() != null && !tagEntry.id().isBlank()
-                            ? ResourceId.parse(tagEntry.id()).id()
-                            : parsed.namespace + ":" + parsed.path;
+            String id = e.getKey();
             boolean replace = tagEntry != null && tagEntry.replace();
             List<String> members = tagEntry != null ? tagEntry.members() : List.of();
             List<String> usedBy = tagEntry != null ? tagEntry.usedBy() : List.of();
             List<String> producedBy = tagEntry != null ? tagEntry.producedBy() : List.of();
             out.put(e.getKey(), new TagEntry(id, parsed.registry, replace, members, usedBy, producedBy));
         }
-        layout.writeNdjson(new ArtifactAddress.Root("registry/tags.ndjson"), EdgeTable.intern((ObjectNode)
-                DumpJson.mapper().valueToTree(out)));
+        layout.writeNdjsonRows(
+                new ArtifactAddress.Root("registry/tags.ndjson"),
+                (ObjectNode) DumpJson.mapper().valueToTree(out),
+                EdgeTable::scan);
     }
 
     public static String dumpId(String registry, String tagId) {

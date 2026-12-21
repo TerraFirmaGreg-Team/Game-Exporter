@@ -89,16 +89,6 @@ public final class CatalogProjection {
         return result;
     }
 
-    public Map<String, Map<String, List<String>>> recipeIndexes() {
-        Map<String, Map<String, List<String>>> result = new TreeMap<>();
-        for (Map.Entry<String, MutableNamespace> entry : namespaces.entrySet()) {
-            if (!entry.getValue().recipes.isEmpty()) {
-                result.put(entry.getKey(), Collections.unmodifiableMap(new TreeMap<>(entry.getValue().recipes)));
-            }
-        }
-        return result;
-    }
-
     public List<String> languages() {
         return List.copyOf(languages);
     }

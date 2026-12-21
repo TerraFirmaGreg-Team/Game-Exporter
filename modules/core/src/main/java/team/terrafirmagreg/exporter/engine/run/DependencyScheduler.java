@@ -19,7 +19,7 @@ public final class DependencyScheduler {
     private static final long STALL_WATCHDOG_MS = RunTasks.SLICE_MS;
     private static final Done WAKE = new Done(null, null);
 
-    private static void runNode(PlanNode component, ExecutionOutputs outputs, RunScope scope, Map<String, Long> timings)
+    private static void runNode(PlanNode component, ExecutionOutputs outputs, RunScope scope, Timings timings)
             throws Exception {
         long started = System.nanoTime();
         ExportLog.Tagged log = ExportLog.tagged(component.id());
@@ -44,22 +44,20 @@ public final class DependencyScheduler {
             log.warn("failed: {}", stack);
             throw failure;
         }
-        log.info("done {}ms", (System.nanoTime() - started) / 1_000_000L);
         for (OutputKey<?> output : component.outputs()) {
             if (!outputs.contains(output)) {
                 throw new IllegalStateException(component.id() + " did not publish declared output " + output.name());
             }
         }
-        synchronized (timings) {
-            timings.put(component.id(), (System.nanoTime() - started) / 1_000_000L);
-        }
+        log.info("done in {}", ExportLog.humanMs((System.nanoTime() - started) / 1_000_000L));
+        timings.record(component.id(), (System.nanoTime() - started) / 1_000_000L);
     }
 
     private static void enqueue(
             PlanNode component,
             ExecutionOutputs outputs,
             RunScope scope,
-            Map<String, Long> timings,
+            Timings timings,
             BlockingQueue<Done> finished) {
         Throwable failure = null;
         try {
@@ -83,7 +81,7 @@ public final class DependencyScheduler {
 
     public Result run(ExecutionPlan plan, RunScope scope) throws IOException {
         ExecutionOutputs outputs = new ExecutionOutputs();
-        Map<String, Long> timings = new LinkedHashMap<>();
+        Timings timings = new Timings();
         BlockingQueue<Done> finished = new LinkedBlockingQueue<>();
         ExecutorService cpu = Executors.newWorkStealingPool();
         Deque<PlanNode> renderQueue = new ArrayDeque<>();
@@ -93,14 +91,7 @@ public final class DependencyScheduler {
         scope.tasks().onCallerWork(() -> finished.add(WAKE));
         try {
             Map<String, Integer> remaining = new HashMap<>();
-            Map<String, List<PlanNode>> dependents = new HashMap<>();
-            for (PlanNode node : plan.nodes()) {
-                Set<String> deps = plan.dependenciesOf(node.id());
-                remaining.put(node.id(), deps.size());
-                for (String dep : deps) {
-                    dependents.computeIfAbsent(dep, k -> new ArrayList<>()).add(node);
-                }
-            }
+            Map<String, List<PlanNode>> dependents = dependencyIndex(plan, remaining);
             for (PlanNode node : plan.nodes()) {
                 if (remaining.get(node.id()) == 0) {
                     started += dispatch(node, cpu, scope, outputs, timings, finished, renderQueue);
@@ -117,11 +108,8 @@ public final class DependencyScheduler {
                         throw asIo(failure);
                     }
                     completed++;
-                    for (PlanNode dependent : dependents.getOrDefault(render.id(), List.of())) {
-                        if (remaining.merge(dependent.id(), -1, Integer::sum) == 0) {
-                            started += dispatch(dependent, cpu, scope, outputs, timings, finished, renderQueue);
-                        }
-                    }
+                    started += releaseDependents(
+                            render.id(), dependents, remaining, cpu, scope, outputs, timings, finished, renderQueue);
                     continue;
                 }
                 Done done;
@@ -148,19 +136,66 @@ public final class DependencyScheduler {
                     throw asIo(done.failure());
                 }
                 completed++;
-                for (PlanNode dependent :
-                        dependents.getOrDefault(done.component().id(), List.of())) {
-                    if (remaining.merge(dependent.id(), -1, Integer::sum) == 0) {
-                        started += dispatch(dependent, cpu, scope, outputs, timings, finished, renderQueue);
-                    }
-                }
+                started += releaseDependents(
+                        done.component().id(),
+                        dependents,
+                        remaining,
+                        cpu,
+                        scope,
+                        outputs,
+                        timings,
+                        finished,
+                        renderQueue);
             }
             scope.tasks().drain();
-            return new Result(outputs, new ExecutionReport(timings));
+            return new Result(outputs, new ExecutionReport(timings.snapshot()));
         } finally {
             cpu.shutdownNow();
             scope.tasks().onCallerWork(null);
         }
+    }
+
+    private static final class Timings {
+        private final Map<String, Long> timings = new LinkedHashMap<>();
+
+        synchronized void record(String componentId, long millis) {
+            timings.put(componentId, millis);
+        }
+
+        synchronized Map<String, Long> snapshot() {
+            return new LinkedHashMap<>(timings);
+        }
+    }
+
+    private static Map<String, List<PlanNode>> dependencyIndex(ExecutionPlan plan, Map<String, Integer> remaining) {
+        Map<String, List<PlanNode>> dependents = new HashMap<>();
+        for (PlanNode node : plan.nodes()) {
+            Set<String> deps = plan.dependenciesOf(node.id());
+            remaining.put(node.id(), deps.size());
+            for (String dep : deps) {
+                dependents.computeIfAbsent(dep, k -> new ArrayList<>()).add(node);
+            }
+        }
+        return dependents;
+    }
+
+    private static int releaseDependents(
+            String completedId,
+            Map<String, List<PlanNode>> dependents,
+            Map<String, Integer> remaining,
+            ExecutorService cpu,
+            RunScope scope,
+            ExecutionOutputs outputs,
+            Timings timings,
+            BlockingQueue<Done> finished,
+            Deque<PlanNode> renderQueue) {
+        int dispatched = 0;
+        for (PlanNode dependent : dependents.getOrDefault(completedId, List.of())) {
+            if (remaining.merge(dependent.id(), -1, Integer::sum) == 0) {
+                dispatched += dispatch(dependent, cpu, scope, outputs, timings, finished, renderQueue);
+            }
+        }
+        return dispatched;
     }
 
     private static int dispatch(
@@ -168,7 +203,7 @@ public final class DependencyScheduler {
             ExecutorService cpu,
             RunScope scope,
             ExecutionOutputs outputs,
-            Map<String, Long> timings,
+            Timings timings,
             BlockingQueue<Done> finished,
             Deque<PlanNode> renderQueue) {
         switch (node.lane()) {

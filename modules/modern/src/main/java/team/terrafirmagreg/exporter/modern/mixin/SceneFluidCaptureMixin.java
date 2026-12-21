@@ -29,6 +29,9 @@ public abstract class SceneFluidCaptureMixin {
             int height,
             CallbackInfo ci) {
         if (SceneCapture.suppressed()) {
+            var pose = matrices.last().pose();
+            SceneCapture.recordSuppressedContent(
+                    x * pose.m00() + pose.m30(), y * pose.m11() + pose.m31(), width * pose.m00(), height * pose.m11());
             ci.cancel();
         }
     }

@@ -21,10 +21,6 @@ public record GuideComponentConfig(
         return new GuideComponentConfig(true, List.of(), List.of(), List.of());
     }
 
-    public boolean exportAllBooks() {
-        return books.isEmpty();
-    }
-
     public BookIdFilter bookFilter() {
         return BookIdFilter.of(books);
     }

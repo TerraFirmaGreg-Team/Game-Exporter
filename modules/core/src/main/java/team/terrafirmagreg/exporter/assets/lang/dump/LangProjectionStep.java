@@ -5,7 +5,6 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,15 +19,14 @@ import lombok.experimental.UtilityClass;
 import team.terrafirmagreg.exporter.assets.lang.LangChannels;
 import team.terrafirmagreg.exporter.dump.DumpLayout;
 import team.terrafirmagreg.exporter.dump.artifact.ArtifactAddress;
-import team.terrafirmagreg.exporter.dump.io.DumpJson;
+import team.terrafirmagreg.exporter.dump.io.NdjsonScanners;
 import team.terrafirmagreg.exporter.engine.run.ExecutionOutputs;
 import team.terrafirmagreg.exporter.engine.run.RunScope;
 import team.terrafirmagreg.exporter.engine.run.RunTasks;
-import tools.jackson.databind.node.ObjectNode;
 
 @UtilityClass
 public class LangProjectionStep {
-    private static final Pattern STRING = Pattern.compile("\\\"((?:[^\\\"\\\\\\\\]|\\\\\\\\.)*)\\\"");
+    private static final Pattern STRING = Pattern.compile("\\\"((?:[^\\\"\\\\\\\\]|\\\\.)*)\\\"");
     private static final Pattern TYPE_KEY = Pattern.compile("^[^.]+\\.type\\..+");
 
     public static Map<String, Set<String>> apply(DumpLayout layout, ExecutionOutputs outputs, RunScope scope)
@@ -45,8 +43,8 @@ public class LangProjectionStep {
         Map<String, Set<String>> buckets = new LinkedHashMap<>();
         buckets.put("names", ConcurrentHashMap.newKeySet());
         buckets.put("recipe", ConcurrentHashMap.newKeySet());
-        buckets.put("quest", ConcurrentHashMap.newKeySet());
-        buckets.put("guide", ConcurrentHashMap.newKeySet());
+        buckets.put("quests", ConcurrentHashMap.newKeySet());
+        buckets.put("guides", ConcurrentHashMap.newKeySet());
         scanInto(layout.root().resolve("registry"), union, buckets.get("names"));
         Path data = layout.data();
         if (Files.isDirectory(data)) {
@@ -55,8 +53,8 @@ public class LangProjectionStep {
                     if (!Files.isDirectory(mod)) {
                         continue;
                     }
-                    scanInto(mod.resolve("quests"), union, buckets.get("quest"));
-                    scanInto(mod.resolve("guides"), union, buckets.get("guide"));
+                    scanInto(mod.resolve("quests"), union, buckets.get("quests"));
+                    scanInto(mod.resolve("guides"), union, buckets.get("guides"));
                     scanInto(mod, union, buckets.get("recipe"), Set.of(mod.resolve("quests"), mod.resolve("guides")));
                 }
             }
@@ -78,27 +76,25 @@ public class LangProjectionStep {
                 buckets.get("names").add(key);
             }
         }
-        Map<String, String> english = langs.getOrDefault("en_us", Map.of());
+        buckets.get("recipe").removeAll(buckets.get("names"));
         List<CompletableFuture<?>> writes = new ArrayList<>();
         for (Map.Entry<String, Map<String, String>> entry : langs.entrySet()) {
             for (Map.Entry<String, Set<String>> bucket : buckets.entrySet()) {
                 writes.add(scope.tasks().run(() -> {
                     Map<String, String> raw = new TreeMap<>();
-                    List<String> missing = new ArrayList<>();
                     for (String key : bucket.getValue()) {
                         String own = entry.getValue().get(key);
-                        String value = own != null ? own : english.get(key);
-                        if (value != null) {
-                            raw.put(key, value);
-                        }
-                        if (own == null && value != null) {
-                            missing.add(key);
+                        if (own != null) {
+                            raw.put(key, own);
                         }
                     }
-                    String base = "lang/" + entry.getKey() + "." + bucket.getKey();
-                    layout.writeNdjson(new ArtifactAddress.Root(base + ".ndjson"), stringMap(raw));
-                    Collections.sort(missing);
-                    layout.writeJson(new ArtifactAddress.Root(base + ".missing.json"), missing);
+                    if (raw.isEmpty()) {
+                        return;
+                    }
+                    layout.writeNdjsonRows(
+                            new ArtifactAddress.Root("lang/" + entry.getKey() + "/" + bucket.getKey() + ".ndjson"),
+                            raw.entrySet(),
+                            NdjsonScanners.strings());
                 }));
             }
         }
@@ -106,10 +102,6 @@ public class LangProjectionStep {
             RunTasks.await(write);
         }
         return Map.of();
-    }
-
-    private static ObjectNode stringMap(Map<String, String> map) {
-        return (ObjectNode) DumpJson.mapper().valueToTree(map);
     }
 
     private static void scanInto(Path dir, Set<String> union, Set<String> out) throws IOException {

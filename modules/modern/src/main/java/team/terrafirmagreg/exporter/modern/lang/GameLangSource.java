@@ -75,10 +75,10 @@ public final class GameLangSource implements LangSource {
         if (manager == null || assets == null) {
             return Map.of();
         }
-        if (language.equals(manager.getSelected())) {
+        if ("en_us".equals(language) && language.equals(manager.getSelected())) {
             return Map.copyOf(Language.getInstance().getLanguageData());
         }
-        List<String> stack = "en_us".equals(language) ? List.of("en_us") : List.of("en_us", language);
+        List<String> stack = List.of(language);
         LanguageInfo info = manager.getLanguage(language);
         return Map.copyOf(ClientLanguage.loadFrom(assets, stack, info != null && info.bidirectional())
                 .getLanguageData());

@@ -45,23 +45,6 @@ public final class ModIdFilter {
         return of(include, exclude);
     }
 
-    public static String joinCsv(Collection<String> values) {
-        if (values == null || values.isEmpty()) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        for (String v : values) {
-            if (v == null || v.isBlank()) {
-                continue;
-            }
-            if (!sb.isEmpty()) {
-                sb.append(',');
-            }
-            sb.append(v.trim());
-        }
-        return sb.toString();
-    }
-
     private static Set<String> normalizeSet(Collection<String> raw) {
         if (raw == null || raw.isEmpty()) {
             return Collections.emptySet();
@@ -137,13 +120,5 @@ public final class ModIdFilter {
             }
         }
         return out;
-    }
-
-    public String includeCsv() {
-        return joinCsv(include);
-    }
-
-    public String excludeCsv() {
-        return joinCsv(exclude);
     }
 }

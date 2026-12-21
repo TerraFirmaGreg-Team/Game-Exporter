@@ -2,21 +2,17 @@ package team.terrafirmagreg.exporter.engine.run;
 
 import java.util.Optional;
 import java.util.Set;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import team.terrafirmagreg.exporter.engine.graph.MergeKey;
 import team.terrafirmagreg.exporter.engine.graph.OutputKey;
 
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public final class ExecutionContext {
     private final String componentId;
     private final Set<OutputKey<?>> declaredOutputs;
     private final ExecutionOutputs outputs;
     private final RunScope scope;
-
-    ExecutionContext(String componentId, Set<OutputKey<?>> declaredOutputs, ExecutionOutputs outputs, RunScope scope) {
-        this.componentId = componentId;
-        this.declaredOutputs = declaredOutputs;
-        this.outputs = outputs;
-        this.scope = scope;
-    }
 
     public String componentId() {
         return componentId;
@@ -43,10 +39,6 @@ public final class ExecutionContext {
 
     public <T> void contribute(MergeKey<T> key, T part) {
         outputs.contribute(key, part);
-    }
-
-    public <T> T merged(MergeKey<T> key) {
-        return outputs.requireMerged(key);
     }
 
     public <T> Optional<T> findMerged(MergeKey<T> key) {

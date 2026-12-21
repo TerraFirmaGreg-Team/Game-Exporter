@@ -12,6 +12,9 @@ public final class RecipeChannels {
             });
     public static final MergeKey<Map<String, RecipeEntry>> BY_ID =
             MergeKey.of("data.recipes.byId", Map.class, MergeOps::mergeMaps);
+    public static final MergeKey<RecipeEdges> EDGES = MergeKey.of("data.recipes.edges", RecipeEdges.class, (a, b) -> {
+        throw new IllegalStateException("Recipe edges already produced");
+    });
 
     private RecipeChannels() {}
 }

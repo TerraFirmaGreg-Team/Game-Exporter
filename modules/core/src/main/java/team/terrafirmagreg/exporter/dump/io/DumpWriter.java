@@ -1,11 +1,9 @@
 package team.terrafirmagreg.exporter.dump.io;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Map;
 import team.terrafirmagreg.exporter.util.ExportLog;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamWriteFeature;
@@ -49,31 +47,5 @@ public final class DumpWriter {
 
     public byte[] toJsonBytes(Object value) {
         return mapper.writeValueAsBytes(value);
-    }
-
-    public byte[] toNdjsonBytes(ObjectNode root) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        writeNdjson(out, root);
-        return out.toByteArray();
-    }
-
-    public void writeNdjson(OutputStream out, ObjectNode root) {
-        writeNdjson(out, root.properties());
-    }
-
-    public void writeNdjson(OutputStream out, Iterable<? extends Map.Entry<String, ?>> fields) {
-        try (var generator = DumpJson.compactMapper()
-                .writer()
-                .without(StreamWriteFeature.AUTO_CLOSE_TARGET)
-                .withRootValueSeparator("")
-                .createGenerator(out)) {
-            for (Map.Entry<String, ?> field : fields) {
-                generator.writeStartObject();
-                generator.writeName(field.getKey());
-                generator.writePOJO(field.getValue());
-                generator.writeEndObject();
-                generator.writeRaw('\n');
-            }
-        }
     }
 }

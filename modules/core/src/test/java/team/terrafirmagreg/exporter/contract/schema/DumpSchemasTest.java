@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 
 class DumpSchemasTest {
 
@@ -32,8 +33,6 @@ class DumpSchemasTest {
             "registry/groups",
             "registry/recipes",
             "registry/catalog",
-            "lang/catalog",
-            "lang/missing",
             "assets/models/model",
             "data/recipes/recipe",
             "data/index/recipes",
@@ -43,9 +42,8 @@ class DumpSchemasTest {
             "data/guides/book",
             "data/guides/category",
             "data/guides/entry",
-            "lang",
             "keybinds",
-            "names");
+            "lang/bucket");
 
     @Test
     void coversEveryDocumentedSchemaPath() {
@@ -66,5 +64,35 @@ class DumpSchemasTest {
         for (DumpSchema schema : DumpSchemas.all()) {
             assertNotNull(generator.generate(schema), schema.id());
         }
+    }
+
+    @Test
+    void ndjsonSchemasExposeEnvelopeAndRowModels() {
+        SchemaGenerator generator = new SchemaGenerator();
+        DumpSchema items = DumpSchemas.all().stream()
+                .filter(schema -> schema.id().equals("registry/items"))
+                .findFirst()
+                .orElseThrow();
+        JsonNode generated = generator.generate(items);
+        JsonNode properties = generated.get("properties");
+        assertNotNull(properties.get("envelope"));
+        assertNotNull(properties.get("rows"));
+        JsonNode envelopeProperties =
+                resolve(generated, properties.get("envelope")).get("properties");
+        assertNotNull(envelopeProperties.get("$v"), generated::toString);
+        assertEquals(2, envelopeProperties.get("$v").get("const").asInt());
+        assertNotNull(envelopeProperties.get("shape"));
+        assertEquals("rows", envelopeProperties.get("shape").get("const").asString());
+        JsonNode rowItems = resolve(generated, properties.get("rows").get("items"));
+        assertNotNull(rowItems.get("properties").get("id"), generated::toString);
+        assertNull(properties.get("schema"));
+    }
+
+    private static JsonNode resolve(JsonNode root, JsonNode node) {
+        JsonNode ref = node == null ? null : node.get("$ref");
+        if (ref == null || !ref.isString() || !ref.asString().startsWith("#/$defs/")) {
+            return node;
+        }
+        return root.get("$defs").get(ref.asString().substring("#/$defs/".length()));
     }
 }

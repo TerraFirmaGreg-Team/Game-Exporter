@@ -41,8 +41,4 @@ public record ModelSnapshot(
         this.remainingDemand = remainingDemand == null ? ResourceDemand.empty() : remainingDemand;
         this.artifacts = artifacts == null || artifacts.isEmpty() ? List.of() : List.copyOf(new ArrayList<>(artifacts));
     }
-
-    public static ModelSnapshot unavailable(String reason) {
-        return new ModelSnapshot(Set.of(), 0, false, reason, ResourceDemand.empty());
-    }
 }

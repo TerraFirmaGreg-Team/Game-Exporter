@@ -1,17 +1,18 @@
 package team.terrafirmagreg.exporter.modern.recipe;
 
-import dev.emi.emi.api.recipe.EmiRecipe;
 import dev.emi.emi.api.stack.EmiIngredient;
 import dev.emi.emi.api.widget.Bounds;
 import dev.emi.emi.api.widget.Widget;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntFunction;
 import lombok.experimental.UtilityClass;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
+import team.terrafirmagreg.exporter.contract.text.DumpText;
 import team.terrafirmagreg.exporter.data.recipe.capture.CardWidget;
 import team.terrafirmagreg.exporter.data.recipe.capture.Interaction;
 
@@ -32,7 +33,7 @@ class EmiWidgetProbe {
 
     record Candidate(EmiIngredient stack, String role, List<Sig> sig) {}
 
-    static List<CardWidget> probe(EmiRecipe recipe, Widget widget, List<Candidate> candidates) {
+    static List<CardWidget> probe(Widget widget, List<Candidate> candidates) {
         Bounds vb = widget.getBounds();
         if (vb == null
                 || vb.empty()
@@ -42,85 +43,40 @@ class EmiWidgetProbe {
                 || vb.height() > PROBE_MAX_HEIGHT) {
             return List.of();
         }
-        if (!anyTooltip(widget, vb, PROBE_GATE_STEP)) {
+        if (!anyTooltip(widget, vb)) {
             return List.of();
         }
-        int step = PROBE_STEP;
-        while (((vb.width() + step - 1) / step) * ((vb.height() + step - 1) / step) > PROBE_CELL_BUDGET) {
-            step *= 2;
-        }
-        int gw = (vb.width() + step - 1) / step;
-        int gh = (vb.height() + step - 1) / step;
-        boolean[] hits = new boolean[gw * gh];
-        @SuppressWarnings("unchecked")
-        List<ClientTooltipComponent>[] tips = (List<ClientTooltipComponent>[]) new List<?>[gw * gh];
-        @SuppressWarnings("unchecked")
-        List<Sig>[] sigs = (List<Sig>[]) new List<?>[gw * gh];
-        for (int gy = 0; gy < gh; gy++) {
-            for (int gx = 0; gx < gw; gx++) {
-                int px = vb.x() + gx * step;
-                int py = vb.y() + gy * step;
-                List<ClientTooltipComponent> tooltip = TooltipGuard.call(() -> widget.getTooltip(px, py));
-                tips[gy * gw + gx] = tooltip;
-                hits[gy * gw + gx] = tooltip != null && !tooltip.isEmpty();
-            }
-        }
-        IntFunction<List<Sig>> sigAt = i -> {
-            List<Sig> sig = sigs[i];
-            if (sig == null) {
-                sig = signature(tips[i]);
-                sigs[i] = sig;
-            }
-            return sig;
-        };
+        ScanGrid grid = scanGrid(widget, vb);
         List<ProbeRegion> regions = new ArrayList<>();
         Map<ProbeRegion, ProbeRegion> rawOf = new IdentityHashMap<>();
-        boolean[] seen = new boolean[gw * gh];
-        for (int i = 0; i < hits.length; i++) {
-            if (!hits[i] || seen[i]) {
+        boolean[] seen = new boolean[grid.gw() * grid.gh()];
+        IntFunction<List<Sig>> sigAt = memoizedSignatures(grid);
+        for (int i = 0; i < grid.hits().length; i++) {
+            if (!grid.hits()[i] || seen[i]) {
                 continue;
             }
-            int minX = Integer.MAX_VALUE;
-            int minY = Integer.MAX_VALUE;
-            int maxX = Integer.MIN_VALUE;
-            int maxY = Integer.MIN_VALUE;
-            List<Integer> stack = new ArrayList<>();
-            stack.add(i);
-            seen[i] = true;
-            while (!stack.isEmpty()) {
-                int c = stack.remove(stack.size() - 1);
-                int cx = c % gw;
-                int cy = c / gw;
-                minX = Math.min(minX, cx);
-                minY = Math.min(minY, cy);
-                maxX = Math.max(maxX, cx);
-                maxY = Math.max(maxY, cy);
-                for (int dy = -1; dy <= 1; dy++) {
-                    for (int dx = -1; dx <= 1; dx++) {
-                        int nx = cx + dx;
-                        int ny = cy + dy;
-                        if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) {
-                            continue;
-                        }
-                        int n = ny * gw + nx;
-                        if (hits[n] && !seen[n] && sigAt.apply(n).equals(sigAt.apply(i))) {
-                            seen[n] = true;
-                            stack.add(n);
-                        }
-                    }
-                }
-            }
-            int w = (maxX - minX + 1) * step;
-            int h = (maxY - minY + 1) * step;
+            GridFlood.Region region = GridFlood.flood(grid.hits(), seen, i, grid.gw(), grid.gh(), sigAt::apply);
+            int w = region.w() * grid.step();
+            int h = region.h() * grid.step();
             if (w < PROBE_MIN_REGION || h < PROBE_MIN_REGION) {
                 continue;
             }
-            ProbeRegion raw = new ProbeRegion(vb.x() + minX * step, vb.y() + minY * step, w, h);
+            ProbeRegion raw =
+                    new ProbeRegion(vb.x() + region.minX() * grid.step(), vb.y() + region.minY() * grid.step(), w, h);
             boolean tilesX = w > PROBE_MAX_REGION || cellMultiple(w);
             boolean tilesY = h > PROBE_MAX_REGION || cellMultiple(h);
             if (tilesX || tilesY) {
                 int before = regions.size();
-                splitIntoSlotPitchTiles(regions, vb, minX, minY, maxX, maxY, step, tilesX, tilesY);
+                splitIntoSlotPitchTiles(
+                        regions,
+                        vb,
+                        region.minX(),
+                        region.minY(),
+                        region.maxX(),
+                        region.maxY(),
+                        grid.step(),
+                        tilesX,
+                        tilesY);
                 for (int j = before; j < regions.size(); j++) {
                     rawOf.put(regions.get(j), raw);
                 }
@@ -132,7 +88,54 @@ class EmiWidgetProbe {
         if (regions.isEmpty()) {
             return List.of();
         }
-        record Match(ProbeRegion region, int candidate, int score) {}
+        List<Match> matches = matchCandidates(widget, regions, candidates);
+        List<CardWidget> out = new ArrayList<>();
+        IdentityHashMap<ProbeRegion, Boolean> regionUsed = assignMatches(matches, candidates, out);
+        appendUnmatchedTips(widget, regions, rawOf, regionUsed, out);
+        return out;
+    }
+
+    private record ScanGrid(
+            int step, int gw, int gh, boolean[] hits, List<ClientTooltipComponent>[] tips, List<Sig>[] sigs) {}
+
+    private record Match(ProbeRegion region, int candidate, int score) {}
+
+    @SuppressWarnings("unchecked")
+    private static ScanGrid scanGrid(Widget widget, Bounds vb) {
+        int step = PROBE_STEP;
+        while (((vb.width() + step - 1) / step) * ((vb.height() + step - 1) / step) > PROBE_CELL_BUDGET) {
+            step *= 2;
+        }
+        int gw = (vb.width() + step - 1) / step;
+        int gh = (vb.height() + step - 1) / step;
+        boolean[] hits = new boolean[gw * gh];
+        List<ClientTooltipComponent>[] tips = (List<ClientTooltipComponent>[]) new List<?>[gw * gh];
+        List<Sig>[] sigs = (List<Sig>[]) new List<?>[gw * gh];
+        for (int gy = 0; gy < gh; gy++) {
+            for (int gx = 0; gx < gw; gx++) {
+                int px = vb.x() + gx * step;
+                int py = vb.y() + gy * step;
+                List<ClientTooltipComponent> tooltip = TooltipGuard.call(() -> widget.getTooltip(px, py));
+                tips[gy * gw + gx] = tooltip;
+                hits[gy * gw + gx] = tooltip != null && !tooltip.isEmpty();
+            }
+        }
+        return new ScanGrid(step, gw, gh, hits, tips, sigs);
+    }
+
+    private static IntFunction<List<Sig>> memoizedSignatures(ScanGrid grid) {
+        return i -> {
+            List<Sig>[] sigs = grid.sigs();
+            List<Sig> sig = sigs[i];
+            if (sig == null) {
+                sig = signature(grid.tips()[i]);
+                sigs[i] = sig;
+            }
+            return sig;
+        };
+    }
+
+    private static List<Match> matchCandidates(Widget widget, List<ProbeRegion> regions, List<Candidate> candidates) {
         List<Match> matches = new ArrayList<>();
         for (ProbeRegion region : regions) {
             List<Sig> rsig = signature(TooltipGuard.call(
@@ -155,17 +158,19 @@ class EmiWidgetProbe {
             }
         }
         matches.sort((a, b) -> Integer.compare(b.score(), a.score()));
+        return matches;
+    }
+
+    private static IdentityHashMap<ProbeRegion, Boolean> assignMatches(
+            List<Match> matches, List<Candidate> candidates, List<CardWidget> out) {
         boolean[] candUsed = new boolean[candidates.size()];
-        var regionUsed = new IdentityHashMap<>();
-        var rawUsed = new IdentityHashMap<>();
-        List<CardWidget> out = new ArrayList<>();
+        IdentityHashMap<ProbeRegion, Boolean> regionUsed = new IdentityHashMap<>();
         for (Match m : matches) {
             if (candUsed[m.candidate()] || regionUsed.containsKey(m.region())) {
                 continue;
             }
             candUsed[m.candidate()] = true;
             regionUsed.put(m.region(), Boolean.TRUE);
-            rawUsed.put(rawOf.get(m.region()), Boolean.TRUE);
             EmiIngredient stack = candidates.get(m.candidate()).stack();
             String id = EmiRecipeSource.stackId(stack);
             if (id == null) {
@@ -181,43 +186,57 @@ class EmiWidgetProbe {
             out.add(new CardWidget(
                     r.x(), r.y(), r.w(), r.h(), candidates.get(m.candidate()).role(), interaction));
         }
+        return regionUsed;
+    }
+
+    private static void appendUnmatchedTips(
+            Widget widget,
+            List<ProbeRegion> regions,
+            Map<ProbeRegion, ProbeRegion> rawOf,
+            IdentityHashMap<ProbeRegion, Boolean> regionUsed,
+            List<CardWidget> out) {
+        IdentityHashMap<ProbeRegion, List<ProbeRegion>> unmatched = new IdentityHashMap<>();
+        List<ProbeRegion> raws = new ArrayList<>();
         for (ProbeRegion region : regions) {
+            if (regionUsed.containsKey(region)) {
+                continue;
+            }
             ProbeRegion raw = rawOf.get(region);
-            if (raw == null || rawUsed.containsKey(raw)) {
+            if (raw == null) {
                 continue;
             }
-            rawUsed.put(raw, Boolean.TRUE);
-            EmiTextLines.TooltipData tip =
-                    EmiTextLines.tooltipData(widget, new Bounds(raw.x(), raw.y(), raw.w(), raw.h()));
-            if (tip.lines().isEmpty() && tip.components().isEmpty()) {
-                continue;
+            List<ProbeRegion> group = unmatched.get(raw);
+            if (group == null) {
+                group = new ArrayList<>();
+                unmatched.put(raw, group);
+                raws.add(raw);
             }
-            out.add(new CardWidget(
-                    raw.x(),
-                    raw.y(),
-                    raw.w(),
-                    raw.h(),
-                    "widget",
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    tip.lines(),
-                    null,
-                    null,
-                    null,
-                    tip.components()));
+            group.add(region);
         }
-        return out;
+        for (ProbeRegion raw : raws) {
+            emitMergedTips(widget, unmatched.get(raw), out);
+        }
+    }
+
+    private static void emitMergedTips(Widget widget, List<ProbeRegion> tiles, List<CardWidget> out) {
+        Map<List<DumpText>, int[]> boxes = new LinkedHashMap<>();
+        for (ProbeRegion tile : tiles) {
+            EmiTextLines.TooltipData tip =
+                    EmiTextLines.tooltipData(widget, new Bounds(tile.x(), tile.y(), tile.w(), tile.h()));
+            if (tip.components().isEmpty()) {
+                continue;
+            }
+            int[] box = boxes.computeIfAbsent(tip.components(), k ->
+                    new int[] {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE});
+            box[0] = Math.min(box[0], tile.x());
+            box[1] = Math.min(box[1], tile.y());
+            box[2] = Math.max(box[2], tile.x() + tile.w());
+            box[3] = Math.max(box[3], tile.y() + tile.h());
+        }
+        for (Map.Entry<List<DumpText>, int[]> e : boxes.entrySet()) {
+            int[] b = e.getValue();
+            out.add(CardWidget.tip(b[0], b[1], b[2] - b[0], b[3] - b[1], e.getKey()));
+        }
     }
 
     static void appendCandidates(List<Candidate> out, List<? extends EmiIngredient> stacks, String role) {
@@ -267,9 +286,9 @@ class EmiWidgetProbe {
         return mod <= PROBE_STEP * 2 || mod >= SLOT_PITCH - PROBE_STEP * 2;
     }
 
-    private static boolean anyTooltip(Widget widget, Bounds vb, int step) {
-        for (int y = vb.y(); y < vb.y() + vb.height(); y += step) {
-            for (int x = vb.x(); x < vb.x() + vb.width(); x += step) {
+    private static boolean anyTooltip(Widget widget, Bounds vb) {
+        for (int y = vb.y(); y < vb.y() + vb.height(); y += PROBE_GATE_STEP) {
+            for (int x = vb.x(); x < vb.x() + vb.width(); x += PROBE_GATE_STEP) {
                 int px = x;
                 int py = y;
                 if (!TooltipGuard.call(() -> widget.getTooltip(px, py)).isEmpty()) {

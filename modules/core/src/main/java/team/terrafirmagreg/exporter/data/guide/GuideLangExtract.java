@@ -16,6 +16,11 @@ class GuideLangExtract {
 
     static void extractDoc(
             ObjectNode doc, String lang, String keyBase, Map<String, ObjectNode> peers, LangExtractor extractor) {
+        extractObject(doc, lang, keyBase, peers, extractor);
+    }
+
+    private static void extractObject(
+            ObjectNode doc, String lang, String keyBase, Map<String, ObjectNode> peers, LangExtractor extractor) {
         for (String field : SCALAR_FIELDS) {
             extractor.field(doc, lang, field, keyBase + "." + field, peers);
         }
@@ -29,16 +34,25 @@ class GuideLangExtract {
             extractor.field(displayObject, lang, "title", keyBase + ".display.title", displayPeers);
             extractor.dumpTextList(displayObject, lang, "landing", keyBase + ".display.landing", displayPeers);
         }
-        JsonNode pages = doc.get("pages");
-        if (pages != null && pages.isArray()) {
-            int i = 0;
-            Set<String> takenKeys = new TreeSet<>();
-            for (JsonNode page : pages) {
-                if (page instanceof ObjectNode pageObject) {
-                    String key = pageKey(pageObject, i, takenKeys);
-                    extractDoc(pageObject, lang, keyBase + ".pages." + key, indexPeers(peers, "pages", i), extractor);
+        for (var property : doc.properties()) {
+            String name = property.getKey();
+            if ("display".equals(name)) {
+                continue;
+            }
+            JsonNode value = property.getValue();
+            if (value instanceof ObjectNode child) {
+                extractObject(child, lang, keyBase + "." + name, objectPeers(peers, name), extractor);
+            } else if (value != null && value.isArray()) {
+                int i = 0;
+                Set<String> takenKeys = new TreeSet<>();
+                for (JsonNode element : value) {
+                    if (element instanceof ObjectNode child) {
+                        String key = pageKey(child, i, takenKeys);
+                        extractObject(
+                                child, lang, keyBase + "." + name + "." + key, indexPeers(peers, name, i), extractor);
+                    }
+                    i++;
                 }
-                i++;
             }
         }
     }

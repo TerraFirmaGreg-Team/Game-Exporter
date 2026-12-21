@@ -7,6 +7,7 @@ import team.terrafirmagreg.exporter.contract.ref.TaggedReference;
 public record CatalogCategory(
         String id,
         int order,
+        @Nullable CatalogDisplay display,
         @Nullable TaggedReference icon,
         List<TaggedReference> workstations,
         @Nullable CatalogLayout layout) {}

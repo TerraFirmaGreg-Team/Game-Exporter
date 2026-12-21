@@ -67,6 +67,9 @@ class CardSceneFilter {
     }
 
     private static boolean insideInteractiveSlot(int px, int py, List<CardWidget> dumpWidgets) {
+        if (dumpWidgets == null) {
+            return false;
+        }
         for (var slot : dumpWidgets) {
             if (slot.interaction() == null) {
                 continue;

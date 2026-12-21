@@ -15,6 +15,7 @@ import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import team.terrafirmagreg.exporter.dump.io.NdjsonFiles;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -23,7 +24,8 @@ public final class DumpDiff {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Set<String> STRUCTURAL_ONLY = Set.of("meta/report.json");
     private static final Set<String> NONEMPTY_EXT = Set.of(".webp", ".glb");
-    private static final Pattern LOOSE_JSON = Pattern.compile("data/[^/]+/recipes/.+\\.json|registry/recipes\\.json");
+    private static final Pattern LOOSE_JSON = Pattern.compile(
+            "data/[^/]+/recipes/.+\\.json|data/[^/]+/index/recipes/.+\\.ndjson|registry/recipes\\.ndjson");
     private static final Pattern LOOSE_BINARY =
             Pattern.compile("assets/[^/]+/textures/(recipe|recipe_category|model/entity)/.+");
     private static final double SIZE_TOLERANCE = 0.10;
@@ -96,7 +98,7 @@ public final class DumpDiff {
     }
 
     private void compareFile(String rel, Path goldenFile, Path actualFile) {
-        if (rel.endsWith(".json")) {
+        if (rel.endsWith(".json") || rel.endsWith(".ndjson")) {
             compareJson(rel, goldenFile, actualFile);
             return;
         }
@@ -120,8 +122,8 @@ public final class DumpDiff {
         JsonNode goldenTree;
         JsonNode actualTree;
         try {
-            goldenTree = MAPPER.readTree(goldenFile.toFile());
-            actualTree = MAPPER.readTree(actualFile.toFile());
+            goldenTree = readDocument(rel, goldenFile);
+            actualTree = readDocument(rel, actualFile);
         } catch (Exception e) {
             errors.add("UNPARSEABLE " + rel + " (" + e.getMessage() + ")");
             return;
@@ -145,6 +147,13 @@ public final class DumpDiff {
             return;
         }
         errors.add("JSON " + rel);
+    }
+
+    private static JsonNode readDocument(String rel, Path file) throws IOException {
+        if (rel.endsWith(".ndjson")) {
+            return NdjsonFiles.document(file);
+        }
+        return MAPPER.readTree(file.toFile());
     }
 
     private static int entryDrift(JsonNode normalizedGolden, JsonNode normalizedActual) {

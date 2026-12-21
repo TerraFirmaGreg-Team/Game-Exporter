@@ -16,6 +16,7 @@ public final class Recipes extends Filter {
     public ConfigValue<List<String>> excludeCategories;
     public ConfigValue<List<String>> individualCategories;
     public final Glb glb = new Glb();
+    public final Concat concat = new Concat();
 
     @Override
     public void bind(ConfigView cfg) {
@@ -30,6 +31,7 @@ public final class Recipes extends Filter {
         excludeCategories = cfg.value("excludeCategories", List.of());
         individualCategories = cfg.value("individualCategories", List.of());
         glb.bind(cfg.section("glb"));
+        concat.bind(cfg.section("concat"));
     }
 
     @Override
@@ -47,6 +49,7 @@ public final class Recipes extends Filter {
                 includeCategories.get(),
                 excludeCategories.get(),
                 individualCategories.get(),
-                new RecipesComponentConfig.GlbOptions(glb.enabled.get(), glb.categories.get()));
+                new RecipesComponentConfig.GlbOptions(glb.enabled.get(), glb.categories.get()),
+                concat.toOptions());
     }
 }

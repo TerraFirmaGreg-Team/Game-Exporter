@@ -44,7 +44,7 @@ class RecipeProjectionTest {
                 projection.blocks().values().stream().map(Map::size).toList());
         assertEquals(
                 "r:recipe_0",
-                projection.categoryRows().get("a:craft").rows().getFirst().id());
+                projection.categoryRows().get("a:craft").getFirst().id());
         assertEquals(129, projection.locationIndex().size());
         assertThrows(
                 UnsupportedOperationException.class, () -> projection.blocks().clear());

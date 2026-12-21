@@ -18,12 +18,14 @@ import team.terrafirmagreg.exporter.contract.dto.meta.DumpReport;
 import team.terrafirmagreg.exporter.contract.dto.meta.ReportFiles;
 import team.terrafirmagreg.exporter.contract.dto.meta.Selection;
 import team.terrafirmagreg.exporter.contract.dto.meta.TimingEntry;
+import team.terrafirmagreg.exporter.contract.dto.recipe.PreparedRecipeRow;
 import team.terrafirmagreg.exporter.contract.schema.DumpSchemas;
 import team.terrafirmagreg.exporter.contract.text.Display;
 import team.terrafirmagreg.exporter.contract.text.LangKeys;
 import team.terrafirmagreg.exporter.data.recipe.RecipeChannels;
 import team.terrafirmagreg.exporter.data.recipe.RecipeEdges;
 import team.terrafirmagreg.exporter.data.recipe.RecipeProjection;
+import team.terrafirmagreg.exporter.data.recipe.RecipeResolveMap;
 import team.terrafirmagreg.exporter.data.recipe.RecipeSnapshot;
 import team.terrafirmagreg.exporter.data.recipe.RecipeStageKeys;
 import team.terrafirmagreg.exporter.data.registry.RegistryChannels;
@@ -32,7 +34,7 @@ import team.terrafirmagreg.exporter.dump.DataPaths;
 import team.terrafirmagreg.exporter.dump.DumpLayout;
 import team.terrafirmagreg.exporter.dump.artifact.ArtifactAddress;
 import team.terrafirmagreg.exporter.dump.artifact.ArtifactCatalog;
-import team.terrafirmagreg.exporter.dump.io.DumpJson;
+import team.terrafirmagreg.exporter.dump.io.NdjsonScanners;
 import team.terrafirmagreg.exporter.engine.report.ComponentResult;
 import team.terrafirmagreg.exporter.engine.report.ComponentResult.Status;
 import team.terrafirmagreg.exporter.engine.report.RunMetrics;
@@ -40,12 +42,10 @@ import team.terrafirmagreg.exporter.engine.run.ExecutionOutputs;
 import team.terrafirmagreg.exporter.engine.run.RunScope;
 import team.terrafirmagreg.exporter.engine.run.RunTasks;
 import team.terrafirmagreg.exporter.engine.spec.ComponentKey;
-import team.terrafirmagreg.exporter.engine.spec.ComponentKeys;
 import team.terrafirmagreg.exporter.engine.spec.ExportSpec;
 import team.terrafirmagreg.exporter.engine.spec.ProductId;
 import team.terrafirmagreg.exporter.util.ExportLog;
 import team.terrafirmagreg.exporter.util.HumanFormat;
-import tools.jackson.databind.node.ObjectNode;
 
 @UtilityClass
 public class ManifestDump {
@@ -76,15 +76,6 @@ public class ManifestDump {
                 () -> GroupsDump.byNamespace(groups(outputs)).keySet());
         CompletableFuture<RecipeScan> scan = timed(tasks, nodes, "manifests.recipeScanMs", () -> recipeScan(outputs));
         CompletableFuture<List<String>> used = timed(tasks, nodes, "manifests.usedMs", () -> usedContent(outputs));
-        CompletableFuture<Void> names = timed(tasks, nodes, "manifests.namesMs", () -> {
-            NamesDump.writeNames(
-                    layout,
-                    RunTasks.await(used),
-                    request.resolvedComponents().contains(ComponentKeys.ASSETS_LANG) ? request.languages() : List.of(),
-                    outputs.findMerged(LangChannels.LANGS).orElse(Map.of()),
-                    outputs);
-            return null;
-        });
         CompletableFuture<Map<String, String>> quests =
                 timed(tasks, nodes, "manifests.questsMs", () -> questPointers(layout, catalog));
         CompletableFuture<Void> schemas = timed(tasks, nodes, "manifests.schemaMs", () -> {
@@ -114,7 +105,6 @@ public class ManifestDump {
         CompletableFuture<ReportFiles> stats = timed(tasks, nodes, "manifests.fileStatsMs", () -> {
             RunTasks.await(schemas);
             RunTasks.await(recipeIndex);
-            RunTasks.await(names);
             return ReportFileStats.of(layout.root(), tasks);
         });
         CompletableFuture<Void> report = timed(tasks, nodes, "manifests.reportMs", () -> {
@@ -123,7 +113,6 @@ public class ManifestDump {
         });
         DumpIndexes indexes =
                 new DumpIndexes(RunTasks.await(scan).types(), RunTasks.await(quests), RunTasks.await(used));
-        RunTasks.await(names);
         CatalogProjection projected = RunTasks.await(projection);
         RunTasks.await(report);
         manifests.stop();
@@ -140,12 +129,12 @@ public class ManifestDump {
         root.stop();
         total.stop();
         LOG.info(
-                "writeAllMs={} manifestsMs={} rootManifestMs={} assetMods={} dataMods={}",
-                metrics.timings().get("total"),
-                metrics.timings().get("manifests"),
-                metrics.timings().get("root"),
+                "{} asset mods, {} data mods in {} (manifests={} root={})",
                 projected.assetMods(),
-                projected.dataMods());
+                projected.dataMods(),
+                ExportLog.humanMs(metrics.timings().get("total")),
+                ExportLog.humanMs(metrics.timings().get("manifests")),
+                ExportLog.humanMs(metrics.timings().get("root")));
         if (tasks != null) {
             tasks.drain();
         }
@@ -237,9 +226,10 @@ public class ManifestDump {
     }
 
     private static List<String> usedContent(ExecutionOutputs outputs) {
-        RecipeEdges edges = RecipeEdges.invert(
-                outputs.findMerged(RecipeChannels.BY_ID).orElse(Map.of()),
-                outputs.findMerged(RegistryChannels.CATEGORIES).orElse(List.of()));
+        RecipeEdges edges = outputs.findMerged(RecipeChannels.EDGES)
+                .orElseGet(() -> RecipeEdges.invert(
+                        outputs.findMerged(RecipeChannels.BY_ID).orElse(Map.of()),
+                        outputs.findMerged(RegistryChannels.CATEGORIES).orElse(List.of())));
         List<String> out = new ArrayList<>(edges.usedContent());
         for (String dumpId : edges.usedTags()) {
             String bare = tagBareId(dumpId);
@@ -266,9 +256,13 @@ public class ManifestDump {
         Map<String, List<String>> categories = new TreeMap<>();
         RecipeProjection projection = outputs.findMerged(RecipeChannels.PROJECTION)
                 .orElseGet(() -> {
-                    if (!outputs.findMerged(RecipeChannels.BY_ID)
+                    boolean edgesPresent = outputs.findMerged(RecipeChannels.EDGES)
+                            .map(edges -> edges != RecipeEdges.EMPTY)
+                            .orElse(false);
+                    boolean byIdPresent = !outputs.findMerged(RecipeChannels.BY_ID)
                             .orElse(Map.of())
-                            .isEmpty()) {
+                            .isEmpty();
+                    if (edgesPresent || byIdPresent) {
                         throw new IllegalStateException("Written recipes have no prepared projection");
                     }
                     return RecipeProjection.build(Map.of(), Map.of());
@@ -292,7 +286,7 @@ public class ManifestDump {
         projection
                 .categoryRows()
                 .forEach((id, document) ->
-                        types.add(new RecipeTypeRow(id, document.rows().size(), RecipeProjection.rowsPath(id))));
+                        types.add(new RecipeTypeRow(id, document.size(), RecipeProjection.rowsPath(id))));
         return new RecipeScan(categories, new RecipeTypesIndex(types), projection);
     }
 
@@ -350,14 +344,22 @@ public class ManifestDump {
         return new Selection(productIds, componentIds);
     }
 
-    private static void writeRecipeIndexes(DumpLayout layout, RecipeProjection projection) throws IOException {
+    static void writeRecipeIndexes(DumpLayout layout, RecipeProjection projection) throws IOException {
         for (var category : projection.categoryRows().entrySet()) {
-            layout.writeJson(
-                    new ArtifactAddress.Root(RecipeProjection.rowsPath(category.getKey())), category.getValue());
+            List<Map.Entry<String, PreparedRecipeRow>> rows = new ArrayList<>();
+            for (PreparedRecipeRow row : category.getValue()) {
+                rows.add(Map.entry(row.id(), row));
+            }
+            layout.writeNdjsonRows(
+                    new ArtifactAddress.Root(RecipeProjection.rowsPath(category.getKey())),
+                    rows,
+                    NdjsonScanners.<PreparedRecipeRow>treeObjects(NdjsonScanners.PREPARED_KIND));
         }
         if (!projection.locationIndex().isEmpty()) {
-            layout.writeNdjson(new ArtifactAddress.Root("registry/recipes.ndjson"), (ObjectNode)
-                    DumpJson.mapper().valueToTree(projection.locationIndex()));
+            layout.writeNdjsonRows(
+                    new ArtifactAddress.Root("registry/recipes.ndjson"),
+                    projection.locationIndex().entrySet(),
+                    RecipeResolveMap::scan);
         }
     }
 }

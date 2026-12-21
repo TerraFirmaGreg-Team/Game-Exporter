@@ -84,11 +84,4 @@ public final class BookIdFilter {
         }
         return List.copyOf(discovered);
     }
-
-    public String toCsv() {
-        if (all) {
-            return "*";
-        }
-        return ModIdFilter.joinCsv(books);
-    }
 }

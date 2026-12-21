@@ -105,13 +105,13 @@ public class IconBatchRenderer {
         }
         long captureMs = (System.nanoTime() - captureStart) / 1_000_000L;
         ExportLog.info(
-                "item icons: {} ok, {} failed (of {}); renderMs={} readbackMs={} captureMs={}",
+                "item icons: {} ok, {} failed of {} in {} (render={} readback={})",
                 ok,
                 fail,
                 itemIds.size(),
-                renderMs,
-                readbackMs,
-                captureMs);
+                ExportLog.humanMs(captureMs),
+                ExportLog.humanMs(renderMs),
+                ExportLog.humanMs(readbackMs));
         return new Capture(ok, fail, renderMs, readbackMs, List.copyOf(sprites));
     }
 

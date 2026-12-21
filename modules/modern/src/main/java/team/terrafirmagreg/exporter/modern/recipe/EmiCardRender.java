@@ -11,14 +11,23 @@ import dev.emi.emi.api.widget.Widget;
 import dev.emi.emi.api.widget.WidgetHolder;
 import dev.emi.emi.runtime.EmiDrawContext;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import lombok.experimental.UtilityClass;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import team.terrafirmagreg.exporter.assets.atlas.CaptureMetrics;
+import team.terrafirmagreg.exporter.contract.text.ConcatRecovery;
+import team.terrafirmagreg.exporter.data.recipe.capture.BlitKey;
+import team.terrafirmagreg.exporter.data.recipe.capture.BlitProfile;
+import team.terrafirmagreg.exporter.data.recipe.capture.CardWidget;
+import team.terrafirmagreg.exporter.data.recipe.capture.RedundantItemZones;
 import team.terrafirmagreg.exporter.modern.mixin.EmiTextureWidgetAccessor;
 import team.terrafirmagreg.exporter.modern.model.SceneCapture;
+import team.terrafirmagreg.exporter.modern.model.SceneMerge;
+import team.terrafirmagreg.exporter.modern.texture.BlitCapture;
+import team.terrafirmagreg.exporter.modern.texture.BlitProfiles;
 import team.terrafirmagreg.exporter.modern.texture.CaptureScissor;
 import team.terrafirmagreg.exporter.modern.texture.OffScreenRenderer;
 import team.terrafirmagreg.exporter.modern.texture.RenderFreeze;
@@ -29,6 +38,15 @@ class EmiCardRender {
     static final int OFF_SCREEN_CURSOR = -1000;
     static final double GRID_DRIFT = 0.02;
     private static final ExportLog.WarnCap WIDGET_WARN = ExportLog.warnCapped(10);
+
+    static String cellCategory(EmiRecipe recipe) {
+        if (recipe == null
+                || recipe.getCategory() == null
+                || recipe.getCategory().getId() == null) {
+            return null;
+        }
+        return recipe.getCategory().getId().toString();
+    }
 
     static List<Widget> addWidgetsOnce(EmiRecipe recipe) {
         List<Widget> widgets = new ArrayList<>();
@@ -71,11 +89,28 @@ class EmiCardRender {
         return false;
     }
 
+    static List<RedundantItemZones.Zone> redundantItemZones(List<CardWidget> widgets, int guiX, int guiY) {
+        if (widgets == null) {
+            return null;
+        }
+        List<RedundantItemZones.Zone> local = RedundantItemZones.of(widgets);
+        if (local.isEmpty()) {
+            return local;
+        }
+        List<RedundantItemZones.Zone> out = new ArrayList<>(local.size());
+        for (RedundantItemZones.Zone zone : local) {
+            out.add(new RedundantItemZones.Zone(
+                    zone.x() + guiX + EmiRecipeGui.MARGIN, zone.y() + guiY + EmiRecipeGui.MARGIN, zone.w(), zone.h()));
+        }
+        return List.copyOf(out);
+    }
+
     static CaptureMetrics renderCard(
             EmiRecipeGui.Canvas canvas,
             OffScreenRenderer renderer,
             EmiRecipe recipe,
             List<Widget> widgets,
+            List<CardWidget> zoneWidgets,
             int guiW,
             int guiH,
             int pixelW,
@@ -91,7 +126,7 @@ class EmiCardRender {
         Runnable draw = () -> {
             graphics.pose().setIdentity();
             if (selfCapture) {
-                SceneCapture.begin(0, 0, true);
+                SceneCapture.begin(0, 0, true, redundantItemZones(zoneWidgets, 0, 0));
             }
             try {
                 drawCard(
@@ -105,7 +140,7 @@ class EmiCardRender {
                         Math.max(1, recipe.getDisplayHeight()));
             } finally {
                 if (selfCapture) {
-                    scene.updateAndGet(prev -> SceneCapture.merge(prev, SceneCapture.end()));
+                    scene.updateAndGet(prev -> SceneMerge.merge(prev, SceneCapture.end()));
                 }
             }
             graphics.flush();
@@ -123,8 +158,7 @@ class EmiCardRender {
                                             window.getGuiScaledWidth(), window.getGuiScaledHeight());
                                     CaptureScissor.begin(window.getHeight(), window.getWidth(), window.getGuiScale());
                                 },
-                                draw,
-                                stats))
+                                draw))
                 : renderer.captureArgbWithMetrics(
                         pixelW,
                         pixelH,
@@ -133,19 +167,15 @@ class EmiCardRender {
                                     renderer.setupItemRendering(guiW, guiH);
                                     CaptureScissor.begin(pixelH, pixelW, EmiRecipeGui.guiScale());
                                 },
-                                draw,
-                                stats)));
+                                draw)));
         stats.renders++;
         stats.renderMs += captured.renderMs();
         stats.readbackMs += captured.readbackMs();
-        stats.fboNs += captured.fboNanos();
         return captured;
     }
 
-    private static void framed(Runnable setup, Runnable draw, CardStats stats) {
-        long setupStart = System.nanoTime();
+    private static void framed(Runnable setup, Runnable draw) {
         setup.run();
-        stats.fboNs += System.nanoTime() - setupStart;
         try {
             RenderFreeze.begin();
             try {
@@ -154,9 +184,7 @@ class EmiCardRender {
                 RenderFreeze.end();
             }
         } finally {
-            long endStart = System.nanoTime();
             CaptureScissor.end();
-            stats.fboNs += System.nanoTime() - endStart;
         }
     }
 
@@ -186,63 +214,119 @@ class EmiCardRender {
                             CaptureScissor.begin(gridH, gridW, EmiRecipeGui.guiScale());
                         },
                         () -> {
-                            EmiDrawContext context = canvas.context();
+                            GridPass pass = GridPass.builder()
+                                    .context(canvas.context())
+                                    .graphics(graphics)
+                                    .cells(cells)
+                                    .cols(cols)
+                                    .cellGuiW(cellGuiW)
+                                    .cellGuiH(cellGuiH)
+                                    .cellPxW(cellPxW)
+                                    .cellPxH(cellPxH)
+                                    .gridH(gridH)
+                                    .ok(ok)
+                                    .scenes(scenes)
+                                    .stats(stats)
+                                    .build();
                             for (int i = 0; i < cells.size(); i++) {
-                                int col = i % cols;
-                                int row = i / cols;
-                                EmiRecipeGui.CardCell cell = cells.get(i);
-                                try {
-                                    CaptureScissor.pushPx(col * cellPxW, gridH - (row + 1) * cellPxH, cellPxW, cellPxH);
-                                    graphics.pose().setIdentity();
-                                    List<Widget> widgets = cell.widgets();
-                                    if (containsExternalWidget(widgets)) {
-                                        synchronized (WidgetTreeLock.LOCK) {
-                                            List<Widget> fresh = addWidgetsOnce(cell.recipe());
-                                            drawCell(
-                                                    context,
-                                                    cell.recipe(),
-                                                    fresh,
-                                                    col * cellGuiW,
-                                                    row * cellGuiH,
-                                                    ok,
-                                                    scenes,
-                                                    i,
-                                                    cell.viewH(),
-                                                    cell.displayW(),
-                                                    cell.displayH());
-                                        }
-                                    } else {
-                                        if (widgets == null || widgets.isEmpty()) {
-                                            widgets = addWidgetsOnce(cell.recipe());
-                                        }
-                                        drawCell(
-                                                context,
-                                                cell.recipe(),
-                                                widgets,
-                                                col * cellGuiW,
-                                                row * cellGuiH,
-                                                ok,
-                                                scenes,
-                                                i,
-                                                cell.viewH(),
-                                                cell.displayW(),
-                                                cell.displayH());
-                                    }
-                                } catch (Throwable t) {
-                                    ExportLog.debug("card grid cell {} failed: {}", i, t.toString());
-                                } finally {
-                                    CaptureScissor.pop();
-                                }
+                                pass.renderCell(i);
                             }
                             graphics.flush();
                             canvas.buffers().endBatch();
-                        },
-                        stats));
+                        }));
         stats.renders++;
         stats.renderMs += captured.renderMs();
         stats.readbackMs += captured.readbackMs();
-        stats.fboNs += captured.fboNanos();
         return captured;
+    }
+
+    @lombok.Builder
+    private record GridPass(
+            EmiDrawContext context,
+            GuiGraphics graphics,
+            List<EmiRecipeGui.CardCell> cells,
+            int cols,
+            int cellGuiW,
+            int cellGuiH,
+            int cellPxW,
+            int cellPxH,
+            int gridH,
+            boolean[] ok,
+            SceneCapture.Result[] scenes,
+            CardStats stats) {
+
+        void renderCell(int i) {
+            int col = i % cols;
+            int row = i / cols;
+            EmiRecipeGui.CardCell cell = cells.get(i);
+            try {
+                CaptureScissor.pushPx(col * cellPxW, gridH - (row + 1) * cellPxH, cellPxW, cellPxH);
+                graphics.pose().setIdentity();
+                BlitProfile profile = BlitProfiles.get(cellCategory(cell.recipe()));
+                BitSet suppression = profile == null ? null : profile.suppression();
+                boolean guard = suppression != null && !suppression.isEmpty();
+                List<BlitKey> keys = List.of();
+                if (guard) {
+                    BlitCapture.begin(suppression);
+                }
+                try {
+                    try (ConcatRecovery.Context _ = ConcatRecovery.openAt(cell.concatFrom())) {
+                        drawGuarded(cell, col, row, i);
+                    }
+                } finally {
+                    if (guard) {
+                        keys = BlitCapture.end();
+                    }
+                }
+                if (guard && ok[i] && !profile.verify(keys)) {
+                    ok[i] = false;
+                    stats.verifyMismatch++;
+                }
+            } catch (Throwable t) {
+                ExportLog.debug("card grid cell {} failed: {}", i, t.toString());
+            } finally {
+                CaptureScissor.pop();
+            }
+        }
+
+        private void drawGuarded(EmiRecipeGui.CardCell cell, int col, int row, int i) {
+            List<Widget> widgets = cell.widgets();
+            if (containsExternalWidget(widgets)) {
+                synchronized (WidgetTreeLock.LOCK) {
+                    List<Widget> fresh = addWidgetsOnce(cell.recipe());
+                    drawCell(
+                            context,
+                            cell.recipe(),
+                            fresh,
+                            col * cellGuiW,
+                            row * cellGuiH,
+                            ok,
+                            scenes,
+                            i,
+                            cell.zoneWidgets(),
+                            cell.viewH(),
+                            cell.displayW(),
+                            cell.displayH());
+                }
+            } else {
+                if (widgets == null || widgets.isEmpty()) {
+                    widgets = addWidgetsOnce(cell.recipe());
+                }
+                drawCell(
+                        context,
+                        cell.recipe(),
+                        widgets,
+                        col * cellGuiW,
+                        row * cellGuiH,
+                        ok,
+                        scenes,
+                        i,
+                        cell.zoneWidgets(),
+                        cell.viewH(),
+                        cell.displayW(),
+                        cell.displayH());
+            }
+        }
     }
 
     private static void drawCard(
@@ -264,13 +348,16 @@ class EmiCardRender {
         context.push();
         context.matrices().translate(guiX + EmiRecipeGui.MARGIN, guiY + EmiRecipeGui.MARGIN, 0);
         List<Widget> drawn = viewH != null ? MemberGrid.templateWidgets(widgets) : widgets;
-        renderWidgets(recipe, drawn, context, displayW);
+        renderWidgets(drawn, context, displayW);
+        BlitCapture.pause();
         try {
             EmiModularTips.sweep(drawn, context.raw(), displayW, displayH, recipe);
         } catch (VirtualMachineError e) {
             throw e;
         } catch (Throwable t) {
             WIDGET_WARN.warn("modular tooltip sweep failed: {}", t.toString());
+        } finally {
+            BlitCapture.resume();
         }
         context.pop();
     }
@@ -284,10 +371,11 @@ class EmiCardRender {
             boolean[] ok,
             SceneCapture.Result[] scenes,
             int i,
+            List<CardWidget> zoneWidgets,
             Integer viewH,
             int displayW,
             int displayH) {
-        SceneCapture.begin(guiX, guiY, true);
+        SceneCapture.begin(guiX, guiY, true, redundantItemZones(zoneWidgets, guiX, guiY));
         try {
             drawCard(context, recipe, widgets, guiX, guiY, viewH, displayW, displayH);
             ok[i] = true;
@@ -299,7 +387,7 @@ class EmiCardRender {
         }
     }
 
-    private static void renderWidgets(EmiRecipe recipe, List<Widget> widgets, EmiDrawContext context, int displayW) {
+    private static void renderWidgets(List<Widget> widgets, EmiDrawContext context, int displayW) {
         if (widgets == null) {
             return;
         }
@@ -318,7 +406,9 @@ class EmiCardRender {
                             originY + bounds.y(),
                             bounds.width(),
                             bounds.height(),
-                            widget instanceof TextWidget);
+                            widget instanceof TextWidget,
+                            bounds.x(),
+                            bounds.y());
                 }
                 Widget drawn = widget;
                 if (!scrollIsolated) {
@@ -336,6 +426,9 @@ class EmiCardRender {
                             hideCursor ? OFF_SCREEN_CURSOR : neutralMouseX,
                             hideCursor ? OFF_SCREEN_CURSOR : 8,
                             0f);
+                    if (widget instanceof SlotWidget) {
+                        SceneCapture.recordSlotRendered();
+                    }
                 }
             } catch (VirtualMachineError e) {
                 throw e;
@@ -369,6 +462,7 @@ class EmiCardRender {
             OffScreenRenderer renderer,
             EmiRecipe recipe,
             List<Widget> widgets,
+            List<CardWidget> zoneWidgets,
             int guiW,
             int guiH,
             int pixelW,
@@ -388,9 +482,11 @@ class EmiCardRender {
                 List.of(new EmiRecipeGui.CardCell(
                         recipe,
                         widgets,
+                        zoneWidgets,
                         viewH,
                         Math.max(1, recipe.getDisplayWidth()),
-                        Math.max(1, recipe.getDisplayHeight()))),
+                        Math.max(1, recipe.getDisplayHeight()),
+                        ConcatRecovery.mark())),
                 1,
                 1,
                 guiW,
@@ -405,7 +501,7 @@ class EmiCardRender {
                                 - EmiCardPixels.nonBackgroundFraction(grid.argb()))
                         > GRID_DRIFT) {
             if (EmiCardCats.markIndividual(category)) {
-                ExportLog.info("EMI card category {} classified individual (grid capture differs)", category);
+                ExportLog.debug("EMI card category {} classified individual (grid capture differs)", category);
             }
         }
     }

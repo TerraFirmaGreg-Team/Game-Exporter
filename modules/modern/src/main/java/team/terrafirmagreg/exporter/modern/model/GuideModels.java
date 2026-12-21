@@ -54,14 +54,14 @@ public class GuideModels {
             }
         }
         ExportLog.info(
-                "Guide models: {} multiblocks; blockAtlasSnapshotMs={} guideEntryWalkMs={} tessellationMs={} blockAtlasCacheMs={} writeMs={} totalMs={}",
+                "guide models: {} multiblocks in {} (atlasSnapshot={} walk={} tessellation={} atlasCache={} write={})",
                 result.defs().size(),
-                metrics.timings().get("blockAtlasSnapshot"),
-                metrics.timings().get("guideEntryWalk"),
-                metrics.timings().get("tessellation"),
-                metrics.timings().get("blockAtlasCache"),
-                metrics.timings().get("write"),
-                metrics.timings().get("total"));
+                ExportLog.humanMs(metrics.timings().get("total")),
+                ExportLog.humanMs(metrics.timings().get("blockAtlasSnapshot")),
+                ExportLog.humanMs(metrics.timings().get("guideEntryWalk")),
+                ExportLog.humanMs(metrics.timings().get("tessellation")),
+                ExportLog.humanMs(metrics.timings().get("blockAtlasCache")),
+                ExportLog.humanMs(metrics.timings().get("write")));
         return written;
     }
 }

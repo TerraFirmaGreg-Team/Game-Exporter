@@ -13,16 +13,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import lombok.Builder;
 import lombok.experimental.UtilityClass;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.core.BlockPos;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
@@ -31,6 +30,9 @@ import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import team.terrafirmagreg.exporter.contract.text.DumpText;
 import team.terrafirmagreg.exporter.data.recipe.capture.CardWidget;
+import team.terrafirmagreg.exporter.data.recipe.capture.ItemRenderSuppression;
+import team.terrafirmagreg.exporter.data.recipe.capture.RedundantItemZones;
+import team.terrafirmagreg.exporter.data.recipe.capture.SuppressedRegion;
 import team.terrafirmagreg.exporter.modern.text.DumpTexts;
 import team.terrafirmagreg.exporter.modern.texture.CaptureScissor;
 import team.terrafirmagreg.exporter.util.ExportLog;
@@ -39,7 +41,6 @@ import team.terrafirmagreg.exporter.util.ExportLog;
 public class SceneCapture {
 
     private static final Pattern PROGRESS_TEXT = Pattern.compile("compil", Pattern.CASE_INSENSITIVE);
-    private static final ExportLog.WarnCap ENTITY_WARN = ExportLog.warnCapped(25);
     private static final Set<String> BAKE_LOGGED = new HashSet<>();
     private static final float ENTITY_BAKE_SPAN = 20f;
 
@@ -69,6 +70,7 @@ public class SceneCapture {
         }
     }
 
+    @Builder
     public record Result(
             Map<BlockPos, BlockState> blocks,
             List<DrawnItem> items,
@@ -76,7 +78,16 @@ public class SceneCapture {
             List<DrawnText> texts,
             List<CardWidget> tips,
             Rect bounds,
-            BlockAndTintGetter level) {
+            BlockAndTintGetter level,
+            List<SuppressedRegion> suppressed,
+            List<SuppressedRegion> standard,
+            List<SuppressedRegion> rendered) {
+        public Result {
+            suppressed = suppressed == null ? List.of() : List.copyOf(suppressed);
+            standard = standard == null ? List.of() : List.copyOf(standard);
+            rendered = rendered == null ? List.of() : List.copyOf(rendered);
+        }
+
         public boolean isEmpty() {
             return blocks.isEmpty() && items.isEmpty() && entities.isEmpty();
         }
@@ -96,10 +107,6 @@ public class SceneCapture {
 
     public record DrawnText(int x, int y, int w, int h, DumpText payload, int color, boolean shadow, String plain) {}
 
-    private record DrawnKey(int x, int y, Item item, CompoundTag tag) {}
-
-    private record DrawnTextKey(int x, int y, int color, DumpText payload) {}
-
     private static final Object LOCK = new Object();
     private static Map<BlockAndTintGetter, Map<BlockPos, BlockState>> blocks;
     private static List<DrawnItem> items;
@@ -112,6 +119,8 @@ public class SceneCapture {
     private static int widgetY;
     private static int widgetW;
     private static int widgetH;
+    private static int widgetRelX;
+    private static int widgetRelY;
     private static boolean widgetActive;
     private static boolean widgetTextCovered;
     private static int widgetScissorDepth;
@@ -120,13 +129,21 @@ public class SceneCapture {
     private static int originX;
     private static int originY;
     private static boolean suppressed;
-    private static int decorations;
+    private static List<RedundantItemZones.Zone> itemZones;
+    private static List<SuppressedRegion> suppressedRegions;
+    private static List<SuppressedRegion> standardRegions;
+    private static List<SuppressedRegion> renderedRegions;
 
     public static void begin(int guiOriginX, int guiOriginY) {
         begin(guiOriginX, guiOriginY, false);
     }
 
     public static void begin(int guiOriginX, int guiOriginY, boolean suppressPixels) {
+        begin(guiOriginX, guiOriginY, suppressPixels, null);
+    }
+
+    public static void begin(
+            int guiOriginX, int guiOriginY, boolean suppressPixels, List<RedundantItemZones.Zone> redundantItemZones) {
         synchronized (LOCK) {
             blocks = new IdentityHashMap<>();
             items = new ArrayList<>();
@@ -140,7 +157,11 @@ public class SceneCapture {
             originX = guiOriginX;
             originY = guiOriginY;
             suppressed = suppressPixels;
-            decorations = 0;
+            itemZones = redundantItemZones == null ? null : List.copyOf(redundantItemZones);
+            suppressedRegions = new ArrayList<>();
+            standardRegions = new ArrayList<>();
+            renderedRegions = new ArrayList<>();
+            resetItemRenderDepth();
             widgetScissorDepth = 0;
             suspendedScissors = null;
             bakeDepth = 0;
@@ -149,6 +170,36 @@ public class SceneCapture {
 
     public static boolean suppressed() {
         return suppressed;
+    }
+
+    public static boolean suppressItemAt(double x, double y) {
+        return ItemRenderSuppression.suppresses(itemSuppressionZones(), x, y);
+    }
+
+    public static boolean suppressDirectItemAt(double x, double y) {
+        return ItemRenderSuppression.suppressDirectAt(itemSuppressionZones(), x, y);
+    }
+
+    public static boolean enterItemRenderAt(double x, double y) {
+        return ItemRenderSuppression.enterAt(itemSuppressionZones(), x, y);
+    }
+
+    private static List<RedundantItemZones.Zone> itemSuppressionZones() {
+        synchronized (LOCK) {
+            return suppressed ? itemZones : List.of();
+        }
+    }
+
+    public static void exitItemRender() {
+        ItemRenderSuppression.exit();
+    }
+
+    public static void resetItemRenderDepth() {
+        ItemRenderSuppression.reset();
+    }
+
+    public static boolean nestedItemRender() {
+        return ItemRenderSuppression.nested();
     }
 
     public static boolean suppressEntityDraw(Entity entity) {
@@ -160,40 +211,87 @@ public class SceneCapture {
         }
     }
 
-    public static void decorationScope() {
+    public static void widgetScope(int x, int y, int w, int h, boolean textCovered, int relX, int relY) {
         synchronized (LOCK) {
-            decorations += 1;
-        }
-    }
-
-    public static void decorationScopeEnd() {
-        synchronized (LOCK) {
-            decorations = Math.max(0, decorations - 1);
-        }
-    }
-
-    public static boolean insideDecorations() {
-        return decorations > 0;
-    }
-
-    public static void widgetScope(int x, int y, int w, int h) {
-        widgetScope(x, y, w, h, false);
-    }
-
-    public static void widgetScope(int x, int y, int w, int h, boolean textCovered) {
-        synchronized (LOCK) {
+            resetItemRenderDepth();
             widgetX = x;
             widgetY = y;
             widgetW = w;
             widgetH = h;
+            widgetRelX = relX;
+            widgetRelY = relY;
             widgetActive = true;
             widgetTextCovered = textCovered;
             widgetScissorDepth = CaptureScissor.active() ? CaptureScissor.depth() : 0;
         }
     }
 
+    /**
+     * Widget-scope fallback for suppression paths that do not know the exact draw bounds (direct tessellator uploads,
+     * 3d item-model renders). Prefer {@link #recordSuppressedContent(double, double, double, double)} where coordinates
+     * are known — the whole-widget rect over-vetoes independent paint candidates sharing a composite widget (e.g. a
+     * modular wrapper spanning the whole card).
+     */
+    public static void recordSuppressedContent() {
+        synchronized (LOCK) {
+            if (suppressedRegions == null || !widgetActive || widgetW <= 0 || widgetH <= 0) {
+                return;
+            }
+            addSuppressed(new SuppressedRegion(widgetRelX, widgetRelY, widgetW, widgetH));
+        }
+    }
+
+    /**
+     * Exact-bounds suppression evidence. Coordinates are absolute gui-space (post-pose, same space as
+     * {@link #recordItem}) and are converted to card-relative internally. The conversion baseline is derived from the
+     * active widget scope ({@code widgetX - widgetRelX}), not the scene origin: the render pose is translated by the
+     * card margin on top of the scene origin, and widget evidence rects must land in the same margin-free coordinate
+     * space the dump widgets use — otherwise exact rects drift by the margin and veto neighbouring slots.
+     */
+    public static void recordSuppressedContent(double absX, double absY, double absW, double absH) {
+        synchronized (LOCK) {
+            if (suppressedRegions == null || !widgetActive) {
+                return;
+            }
+            int relX = (int) Math.round(absX - (widgetX - widgetRelX));
+            int relY = (int) Math.round(absY - (widgetY - widgetRelY));
+            int w = Math.max(1, (int) Math.round(absW));
+            int h = Math.max(1, (int) Math.round(absH));
+            addSuppressed(new SuppressedRegion(relX, relY, w, h));
+        }
+    }
+
+    private static void addSuppressed(SuppressedRegion region) {
+        if (!suppressedRegions.contains(region)) {
+            suppressedRegions.add(region);
+        }
+    }
+
+    public static void recordStandardStackRender() {
+        synchronized (LOCK) {
+            recordScopeRegion(standardRegions);
+        }
+    }
+
+    public static void recordSlotRendered() {
+        synchronized (LOCK) {
+            recordScopeRegion(renderedRegions);
+        }
+    }
+
+    private static void recordScopeRegion(List<SuppressedRegion> target) {
+        if (target == null || !widgetActive || widgetW <= 0 || widgetH <= 0) {
+            return;
+        }
+        SuppressedRegion region = new SuppressedRegion(widgetRelX, widgetRelY, widgetW, widgetH);
+        if (!target.contains(region)) {
+            target.add(region);
+        }
+    }
+
     public static void widgetScopeClear() {
         synchronized (LOCK) {
+            resetItemRenderDepth();
             widgetActive = false;
             widgetTextCovered = false;
             restoreSuspended();
@@ -271,10 +369,6 @@ public class SceneCapture {
             return true;
         });
         return out.isEmpty() ? null : out.toString();
-    }
-
-    public static void recordEntity(Entity entity) {
-        recordEntity(entity, null);
     }
 
     public static void recordEntity(Entity entity, PoseStack pose) {
@@ -460,7 +554,7 @@ public class SceneCapture {
             float fit = Math.min(
                     ENTITY_BAKE_SPAN / Math.max(0.1f, entity.getBbWidth()),
                     ENTITY_BAKE_SPAN / Math.max(0.1f, entity.getBbHeight()));
-            int scale = Math.max(1, Math.min(64, Math.round(fit)));
+            int scale = Math.clamp(Math.round(fit), 1, 64);
             int cx = Math.max(
                     frame.x() - margin + 2,
                     Math.min(frame.x() - margin + frame.w() - 2, spot.x() - margin + spot.w() / 2));
@@ -488,51 +582,6 @@ public class SceneCapture {
         }
     }
 
-    private static DrawnEntity mergeEntity(DrawnEntity a, DrawnEntity b) {
-        DrawnEntity sized = a.w() > 0 && a.h() > 0 ? a : b;
-        DrawnEntity other = sized == a ? b : a;
-        if (sized.w() <= 0 || sized.h() <= 0) {
-            sized = other;
-        }
-        Rect clip = b.clip() != null ? b.clip() : a.clip();
-        boolean rendered = a.rendered() || b.rendered();
-        return new DrawnEntity(sized.id(), sized.x(), sized.y(), sized.w(), sized.h(), clip, rendered);
-    }
-
-    public static Result merge(Result prev, Result next) {
-        if (prev == null) {
-            return next;
-        }
-        if (next == null) {
-            return prev;
-        }
-        Map<BlockPos, BlockState> blocks = new LinkedHashMap<>(prev.blocks());
-        blocks.putAll(next.blocks());
-        List<DrawnItem> items = next.items().isEmpty() ? prev.items() : next.items();
-        Map<String, DrawnEntity> entities = new LinkedHashMap<>();
-        for (DrawnEntity entity : prev.entities()) {
-            entities.merge(entity.id(), entity, SceneCapture::mergeEntity);
-        }
-        for (DrawnEntity entity : next.entities()) {
-            entities.merge(entity.id(), entity, SceneCapture::mergeEntity);
-        }
-        Map<DrawnTextKey, DrawnText> texts = new LinkedHashMap<>();
-        for (DrawnText text : prev.texts()) {
-            texts.putIfAbsent(new DrawnTextKey(text.x(), text.y(), text.color(), text.payload()), text);
-        }
-        for (DrawnText text : next.texts()) {
-            texts.putIfAbsent(new DrawnTextKey(text.x(), text.y(), text.color(), text.payload()), text);
-        }
-        return new Result(
-                blocks,
-                items,
-                entities.isEmpty() ? List.of() : List.copyOf(entities.values()),
-                texts.isEmpty() ? List.of() : List.copyOf(texts.values()),
-                next.tips().isEmpty() ? prev.tips() : next.tips(),
-                Rect.union(prev.bounds(), next.bounds()),
-                prev.level() != null ? prev.level() : next.level());
-    }
-
     public static void recordTip(CardWidget tip) {
         synchronized (LOCK) {
             if (tips != null) {
@@ -542,91 +591,49 @@ public class SceneCapture {
     }
 
     public static Result end() {
-        Map<BlockAndTintGetter, Map<BlockPos, BlockState>> captured;
-        List<DrawnItem> drawn;
-        List<DrawnEntity> drawnEntities;
-        List<DrawnText> drawnTexts;
-        Rect region;
         synchronized (LOCK) {
-            captured = blocks;
-            drawn = items;
-            drawnEntities = entities;
-            drawnTexts = texts;
-            region = bounds;
+            Map<BlockAndTintGetter, Map<BlockPos, BlockState>> captured = blocks;
+            List<DrawnItem> drawn = items;
+            List<DrawnEntity> drawnEntities = entities;
+            List<DrawnText> drawnTexts = texts;
+            List<CardWidget> drawnTips = tips;
+            Rect region = bounds;
+            List<SuppressedRegion> suppressedNow = suppressedRegions;
+            List<SuppressedRegion> standardNow = standardRegions;
+            List<SuppressedRegion> renderedNow = renderedRegions;
             blocks = null;
             items = null;
             entities = null;
             entityObjects = null;
             texts = null;
+            tips = null;
             bounds = null;
             widgetActive = false;
             widgetTextCovered = false;
             suppressed = false;
-            decorations = 0;
+            itemZones = null;
+            suppressedRegions = null;
+            standardRegions = null;
+            renderedRegions = null;
+            resetItemRenderDepth();
             suspendedScissors = null;
-            Map<BlockPos, BlockState> mergedBlocks = new LinkedHashMap<>();
-            BlockAndTintGetter sceneLevel = null;
-            if (captured != null) {
-                List<Map.Entry<BlockAndTintGetter, Map<BlockPos, BlockState>>> ordered =
-                        new ArrayList<>(captured.entrySet());
-                ordered.sort((a, b) ->
-                        Integer.compare(b.getValue().size(), a.getValue().size()));
-                for (Map.Entry<BlockAndTintGetter, Map<BlockPos, BlockState>> entry : ordered) {
-                    if (sceneLevel == null) {
-                        sceneLevel = entry.getKey();
-                    }
-                    for (Map.Entry<BlockPos, BlockState> block :
-                            entry.getValue().entrySet()) {
-                        mergedBlocks.putIfAbsent(block.getKey(), block.getValue());
-                    }
-                }
-            }
-            Map<DrawnKey, DrawnItem> unique = new LinkedHashMap<>();
-            if (drawn != null) {
-                for (DrawnItem item : drawn) {
-                    unique.putIfAbsent(
-                            new DrawnKey(
-                                    item.x(),
-                                    item.y(),
-                                    item.stack().getItem(),
-                                    item.stack().getTag()),
-                            item);
-                }
-            }
-            Map<String, DrawnEntity> uniqueEntities = new LinkedHashMap<>();
-            if (drawnEntities != null) {
-                for (DrawnEntity entity : drawnEntities) {
-                    uniqueEntities.merge(entity.id(), entity, SceneCapture::mergeEntity);
-                }
-            }
-            List<CardWidget> drawnTips = tips;
-            tips = null;
-            Map<DrawnTextKey, List<DrawnText>> textGroups = new LinkedHashMap<>();
-            List<DrawnText> uniqueTexts = new ArrayList<>();
-            if (drawnTexts != null) {
-                for (DrawnText text : drawnTexts) {
-                    textGroups
-                            .computeIfAbsent(
-                                    new DrawnTextKey(0, text.y(), text.color(), text.payload()),
-                                    key -> new ArrayList<>())
-                            .add(text);
-                }
-                for (List<DrawnText> group : textGroups.values()) {
-                    if (group.size() >= 3) {
-                        uniqueTexts.add(group.getLast());
-                    } else {
-                        uniqueTexts.addAll(group);
-                    }
-                }
-            }
-            return new Result(
-                    Collections.unmodifiableMap(mergedBlocks),
-                    unique.isEmpty() ? List.of() : List.copyOf(unique.values()),
-                    uniqueEntities.isEmpty() ? List.of() : List.copyOf(uniqueEntities.values()),
-                    uniqueTexts.isEmpty() ? List.of() : List.copyOf(uniqueTexts),
-                    drawnTips == null || drawnTips.isEmpty() ? List.of() : List.copyOf(drawnTips),
-                    region,
-                    sceneLevel);
+            SceneMerge.MergedBlocks merged = SceneMerge.mergeCapturedBlocks(captured);
+            List<DrawnItem> uniqueItems = SceneMerge.uniqueItems(drawn);
+            List<DrawnEntity> uniqueEntities = SceneMerge.uniqueEntities(drawnEntities);
+            List<DrawnText> uniqueTexts = SceneMerge.collapseRepeatedTexts(drawnTexts);
+            return Result.builder()
+                    .blocks(Collections.unmodifiableMap(merged.blocks()))
+                    .items(uniqueItems)
+                    .entities(uniqueEntities)
+                    .texts(uniqueTexts)
+                    .tips(drawnTips == null || drawnTips.isEmpty() ? List.of() : List.copyOf(drawnTips))
+                    .bounds(region)
+                    .level(merged.sceneLevel())
+                    .suppressed(
+                            suppressedNow == null || suppressedNow.isEmpty() ? List.of() : List.copyOf(suppressedNow))
+                    .standard(standardNow == null || standardNow.isEmpty() ? List.of() : List.copyOf(standardNow))
+                    .rendered(renderedNow == null || renderedNow.isEmpty() ? List.of() : List.copyOf(renderedNow))
+                    .build();
         }
     }
 }

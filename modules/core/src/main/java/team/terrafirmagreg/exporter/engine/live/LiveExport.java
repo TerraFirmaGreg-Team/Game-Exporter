@@ -33,10 +33,6 @@ public abstract class LiveExport<C> {
         return env;
     }
 
-    public final LiveSession session() {
-        return session;
-    }
-
     public boolean isBusy() {
         return session.isBusy();
     }

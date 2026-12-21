@@ -43,6 +43,56 @@ public class RecipeNormalize {
                 .build();
     }
 
+    private static RecipeWidget convert(String role, CardWidget widget, boolean withText) {
+        return new RecipeWidget(
+                role,
+                widget.x(),
+                widget.y(),
+                widget.w(),
+                widget.h(),
+                withText ? widget.text() : null,
+                widget.texture(),
+                widget.u(),
+                widget.v(),
+                widget.regionW(),
+                widget.regionH(),
+                widget.time(),
+                widget.horizontal(),
+                widget.endToStart(),
+                widget.fullToEmpty(),
+                widget.textureW(),
+                widget.textureH(),
+                widget.component(),
+                widget.color(),
+                widget.shadow(),
+                widget.tooltipComponents());
+    }
+
+    private static RecipeWidget tipOnly(CardWidget widget) {
+        return new RecipeWidget(
+                "widget",
+                widget.x(),
+                widget.y(),
+                widget.w(),
+                widget.h(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                widget.tooltipComponents());
+    }
+
     private static List<RecipeWidget> decorate(List<CardWidget> widgets) {
         if (widgets == null) {
             return List.of();
@@ -54,82 +104,16 @@ public class RecipeNormalize {
             }
             String role = captureRole(widget);
             if ("text".equals(role) || "paragraph".equals(role)) {
-                out.add(new RecipeWidget(
-                        role,
-                        widget.x(),
-                        widget.y(),
-                        widget.w(),
-                        widget.h(),
-                        widget.text(),
-                        widget.texture(),
-                        widget.u(),
-                        widget.v(),
-                        widget.regionW(),
-                        widget.regionH(),
-                        widget.time(),
-                        widget.horizontal(),
-                        widget.endToStart(),
-                        widget.fullToEmpty(),
-                        widget.textureW(),
-                        widget.textureH(),
-                        widget.tooltip(),
-                        widget.component(),
-                        widget.color(),
-                        widget.shadow(),
-                        widget.tooltipComponents()));
+                out.add(convert(role, widget, true));
                 continue;
             }
             if (("texture".equals(role) || "animated".equals(role))
                     && widget.texture() != null
                     && !widget.texture().isBlank()) {
-                out.add(new RecipeWidget(
-                        role,
-                        widget.x(),
-                        widget.y(),
-                        widget.w(),
-                        widget.h(),
-                        null,
-                        widget.texture(),
-                        widget.u(),
-                        widget.v(),
-                        widget.regionW(),
-                        widget.regionH(),
-                        widget.time(),
-                        widget.horizontal(),
-                        widget.endToStart(),
-                        widget.fullToEmpty(),
-                        widget.textureW(),
-                        widget.textureH(),
-                        widget.tooltip(),
-                        widget.component(),
-                        widget.color(),
-                        widget.shadow(),
-                        widget.tooltipComponents()));
+                out.add(convert(role, widget, false));
             }
-            if (!widget.tooltip().isEmpty() || !widget.tooltipComponents().isEmpty()) {
-                out.add(new RecipeWidget(
-                        "widget",
-                        widget.x(),
-                        widget.y(),
-                        widget.w(),
-                        widget.h(),
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        widget.tooltip(),
-                        null,
-                        null,
-                        null,
-                        widget.tooltipComponents()));
+            if (!widget.tooltipComponents().isEmpty()) {
+                out.add(tipOnly(widget));
             }
         }
         return List.copyOf(out);
@@ -144,64 +128,75 @@ public class RecipeNormalize {
         if (layout == null) {
             return slots;
         }
+        Map<String, RecipeLayoutSlot> shared = sharedById(sharedLayout);
+        Map<String, List<CardWidget>> remaining = groupByRole(placed(widgets));
+        for (RecipeLayoutSlot slot : layout) {
+            CardWidget match = takeAt(remaining.get(slot.role()), slot);
+            if (match == null
+                    || match.interaction() == null
+                    || match.interaction().id() == null) {
+                continue;
+            }
+            RecipeSlot bound = bindInteraction(slot.role(), match.interaction());
+            if (withPositions && !matchesShared(slot, shared.get(slot.id()))) {
+                bound = bound.withPosition(slot.x(), slot.y(), slot.w(), slot.h());
+            }
+            slots.put(slot.id(), bound);
+        }
+        bindRenderOnly(widgets, slots);
+        return slots;
+    }
+
+    private static Map<String, RecipeLayoutSlot> sharedById(List<RecipeLayoutSlot> sharedLayout) {
         Map<String, RecipeLayoutSlot> shared = new LinkedHashMap<>();
         for (RecipeLayoutSlot slot : sharedLayout) {
             if (slot != null && slot.id() != null) {
                 shared.putIfAbsent(slot.id(), slot);
             }
         }
-        List<CardWidget> placed = placed(widgets);
+        return shared;
+    }
+
+    private static Map<String, List<CardWidget>> groupByRole(List<CardWidget> placed) {
         Map<String, List<CardWidget>> remaining = new LinkedHashMap<>();
         for (CardWidget widget : placed) {
             remaining
                     .computeIfAbsent(captureRole(widget), ignored -> new ArrayList<>())
                     .add(widget);
         }
-        for (RecipeLayoutSlot slot : layout) {
-            List<CardWidget> group = remaining.get(slot.role());
-            CardWidget match = takeAt(group, slot);
-            if (match == null
-                    || match.interaction() == null
-                    || match.interaction().id() == null) {
-                continue;
-            }
-            Interaction interaction = match.interaction();
-            EntryKind type = interaction.kind() == null ? EntryKind.ITEM : interaction.kind();
-            RecipeSlot captured = new RecipeSlot(type, interaction.id(), interaction.amount(), interaction.chance());
-            RecipeSlot bound = new RecipeSlot(slot.role(), captured.ref(), captured.amount(), captured.chance());
-            if (!interaction.alternatives().isEmpty()) {
-                bound = bound.withAlternatives(interaction.alternatives());
-            }
-            if (withPositions && !matchesShared(slot, shared.get(slot.id()))) {
-                bound = bound.withPosition(slot.x(), slot.y(), slot.w(), slot.h());
-            }
-            slots.put(slot.id(), bound);
+        return remaining;
+    }
+
+    private static RecipeSlot bindInteraction(String role, Interaction interaction) {
+        EntryKind type = interaction.kind() == null ? EntryKind.ITEM : interaction.kind();
+        RecipeSlot captured = new RecipeSlot(type, interaction.id(), interaction.amount(), interaction.chance());
+        RecipeSlot bound = new RecipeSlot(role, captured.ref(), captured.amount(), captured.chance());
+        if (!interaction.alternatives().isEmpty()) {
+            bound = bound.withAlternatives(interaction.alternatives());
+        }
+        if (interaction.paint() != null) {
+            bound = bound.withPaint(interaction.paint());
+        }
+        return bound;
+    }
+
+    private static void bindRenderOnly(List<CardWidget> widgets, Map<String, RecipeSlot> slots) {
+        if (widgets == null) {
+            return;
         }
         int rendered = 0;
-        if (widgets != null) {
-            for (CardWidget widget : widgets) {
-                if (widget == null || !"renderOnly".equals(captureRole(widget))) {
-                    continue;
-                }
-                Interaction interaction = widget.interaction();
-                if (interaction == null || interaction.id() == null) {
-                    continue;
-                }
-                EntryKind kind = interaction.kind() == null ? EntryKind.ITEM : interaction.kind();
-                RecipeSlot bound = new RecipeSlot(
-                                "renderOnly",
-                                new RecipeSlot(kind, interaction.id(), interaction.amount(), interaction.chance())
-                                        .ref(),
-                                interaction.amount(),
-                                interaction.chance())
-                        .withPosition(widget.x(), widget.y(), widget.w(), widget.h());
-                if (!interaction.alternatives().isEmpty()) {
-                    bound = bound.withAlternatives(interaction.alternatives());
-                }
-                slots.put("renderOnly" + rendered++, bound);
+        for (CardWidget widget : widgets) {
+            if (widget == null || !"renderOnly".equals(captureRole(widget))) {
+                continue;
             }
+            Interaction interaction = widget.interaction();
+            if (interaction == null || interaction.id() == null) {
+                continue;
+            }
+            RecipeSlot bound = bindInteraction("renderOnly", interaction)
+                    .withPosition(widget.x(), widget.y(), widget.w(), widget.h());
+            slots.put("renderOnly" + rendered++, bound);
         }
-        return slots;
     }
 
     private static boolean matchesShared(RecipeLayoutSlot slot, RecipeLayoutSlot shared) {

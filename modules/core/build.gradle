@@ -11,6 +11,8 @@ dependencies {
     api libs.jspecify
     compileOnly libs.log4j.api
     testImplementation libs.log4j.api
+    compileOnly libs.lombok
+    annotationProcessor libs.lombok
     testCompileOnly libs.lombok
     testAnnotationProcessor libs.lombok
     implementation libs.jsonschema.generator

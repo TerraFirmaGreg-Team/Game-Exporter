@@ -11,14 +11,13 @@ import team.terrafirmagreg.exporter.contract.dto.recipe.PreparedRecipeRow;
 import team.terrafirmagreg.exporter.contract.dto.recipe.RecipeCategoryLayout;
 import team.terrafirmagreg.exporter.contract.dto.recipe.RecipeEntry;
 import team.terrafirmagreg.exporter.contract.dto.recipe.RecipeLayoutSlot;
-import team.terrafirmagreg.exporter.contract.dto.recipe.RecipeRowsDocument;
 import team.terrafirmagreg.exporter.contract.dto.recipe.RecipeSlot;
 import team.terrafirmagreg.exporter.contract.id.ResourceId;
 import team.terrafirmagreg.exporter.dump.io.DumpJson;
 
 public record RecipeProjection(
         Map<String, Map<String, RecipeEntry>> blocks,
-        Map<String, RecipeRowsDocument> categoryRows,
+        Map<String, List<PreparedRecipeRow>> categoryRows,
         Map<String, List<PreparedRecipeRow>> locationIndex,
         int oversizedBlocks) {
     public static final int DEFAULT_BLOCK_ROWS = 128;
@@ -33,7 +32,9 @@ public record RecipeProjection(
         blocks.forEach((path, entries) ->
                 immutableBlocks.put(path, Collections.unmodifiableMap(new LinkedHashMap<>(entries))));
         blocks = Collections.unmodifiableMap(immutableBlocks);
-        categoryRows = Collections.unmodifiableMap(new TreeMap<>(categoryRows));
+        Map<String, List<PreparedRecipeRow>> immutableCategories = new TreeMap<>();
+        categoryRows.forEach((category, rows) -> immutableCategories.put(category, List.copyOf(rows)));
+        categoryRows = Collections.unmodifiableMap(immutableCategories);
         Map<String, List<PreparedRecipeRow>> immutableIndex = new TreeMap<>();
         locationIndex.forEach((id, rows) -> immutableIndex.put(id, List.copyOf(rows)));
         locationIndex = Collections.unmodifiableMap(immutableIndex);
@@ -100,10 +101,10 @@ public record RecipeProjection(
                 blocks.put(partition.getKey() + blockNumber + ".json", block);
             }
         }
-        Map<String, RecipeRowsDocument> documents = new TreeMap<>();
+        Map<String, List<PreparedRecipeRow>> documents = new TreeMap<>();
         categories.forEach((category, rows) -> {
             rows.sort(ROW_ORDER);
-            documents.put(category, new RecipeRowsDocument(rows));
+            documents.put(category, List.copyOf(rows));
         });
         locations
                 .values()
@@ -114,11 +115,10 @@ public record RecipeProjection(
 
     public static String rowsPath(String categoryId) {
         ResourceId category = ResourceId.parse(categoryId);
-        return "data/" + category.namespace() + "/index/recipes/" + category.path() + ".json";
+        return "data/" + category.namespace() + "/index/recipes/" + category.path() + ".ndjson";
     }
 
-    private static PreparedRecipeRow prepare(
-            String id, RecipeEntry recipe, String bucket, RecipeCategoryLayout layout) {
+    public static PreparedRecipeRow prepare(String id, RecipeEntry recipe, String bucket, RecipeCategoryLayout layout) {
         double boundary = Double.POSITIVE_INFINITY;
         for (var entry : recipe.slots().entrySet()) {
             RecipeSlot slot = entry.getValue();

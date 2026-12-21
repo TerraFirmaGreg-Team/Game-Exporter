@@ -122,25 +122,67 @@ class DumpDiffTest {
     void rotatingTabIconIsClean() throws Exception {
         write(
                 golden,
-                "registry/tabs.json",
-                "{\"fluidlogistics:fluidlogistics_tab\":{\"id\":\"fluidlogistics:fluidlogistics_tab\","
-                        + "\"icon\":{\"id\":\"m:a\",\"kind\":\"item\",\"tag\":{\"N\":1}},\"items\":[{\"id\":\"m:a\"}]},"
-                        + "\"other:tab\":{\"id\":\"other:tab\",\"icon\":{\"id\":\"x:a\",\"kind\":\"item\"},\"items\":[]}}");
+                "registry/tabs.ndjson",
+                "{\"$v\":2,\"shape\":\"rows\"}\n"
+                        + "{\"id\":\"fluidlogistics:fluidlogistics_tab\",\"icon\":{\"id\":\"m:a\",\"kind\":\"item\",\"tag\":{\"N\":1}},\"items\":[{\"id\":\"m:a\"}]}\n"
+                        + "{\"id\":\"other:tab\",\"icon\":{\"id\":\"x:a\",\"kind\":\"item\"},\"items\":[]}\n");
         write(
                 actual,
-                "registry/tabs.json",
-                "{\"fluidlogistics:fluidlogistics_tab\":{\"id\":\"fluidlogistics:fluidlogistics_tab\","
-                        + "\"icon\":{\"id\":\"m:b\",\"kind\":\"item\",\"tag\":{\"N\":2}},\"items\":[{\"id\":\"m:a\"}]},"
-                        + "\"other:tab\":{\"id\":\"other:tab\",\"icon\":{\"id\":\"x:a\",\"kind\":\"item\"},\"items\":[]}}");
+                "registry/tabs.ndjson",
+                "{\"$v\":2,\"shape\":\"rows\"}\n"
+                        + "{\"id\":\"fluidlogistics:fluidlogistics_tab\",\"icon\":{\"id\":\"m:b\",\"kind\":\"item\",\"tag\":{\"N\":2}},\"items\":[{\"id\":\"m:a\"}]}\n"
+                        + "{\"id\":\"other:tab\",\"icon\":{\"id\":\"x:a\",\"kind\":\"item\"},\"items\":[]}\n");
         assertEquals(0, DumpDiff.run(golden, actual, new StringBuilder()));
 
         write(
                 actual,
-                "registry/tabs.json",
-                "{\"fluidlogistics:fluidlogistics_tab\":{\"id\":\"fluidlogistics:fluidlogistics_tab\","
-                        + "\"icon\":{\"id\":\"m:b\",\"kind\":\"item\",\"tag\":{\"N\":2}},\"items\":[{\"id\":\"m:a\"}]},"
-                        + "\"other:tab\":{\"id\":\"other:tab\",\"icon\":{\"id\":\"x:b\",\"kind\":\"item\"},\"items\":[]}}");
+                "registry/tabs.ndjson",
+                "{\"$v\":2,\"shape\":\"rows\"}\n"
+                        + "{\"id\":\"fluidlogistics:fluidlogistics_tab\",\"icon\":{\"id\":\"m:b\",\"kind\":\"item\",\"tag\":{\"N\":2}},\"items\":[{\"id\":\"m:a\"}]}\n"
+                        + "{\"id\":\"other:tab\",\"icon\":{\"id\":\"x:b\",\"kind\":\"item\"},\"items\":[]}\n");
         assertEquals(1, DumpDiff.run(golden, actual, new StringBuilder()));
+    }
+
+    @Test
+    void ndjsonRowsCompareAsCanonicalRowMaps() throws Exception {
+        write(
+                golden,
+                "lang/en_us/names.ndjson",
+                "{\"$v\":2,\"shape\":\"rows\",\"kind\":\"strings\"}\n"
+                        + "{\"id\":\"item.mod.z\",\"v\":\"Zed\"}\n"
+                        + "{\"id\":\"item.mod.a\",\"v\":\"Ay\"}\n");
+        write(
+                actual,
+                "lang/en_us/names.ndjson",
+                "{\"$v\":2,\"shape\":\"rows\",\"kind\":\"strings\"}\n"
+                        + "{\"id\":\"item.mod.a\",\"v\":\"Ay\"}\n"
+                        + "{\"id\":\"item.mod.z\",\"v\":\"Zed\"}\n");
+        assertEquals(0, DumpDiff.run(golden, actual, new StringBuilder()));
+    }
+
+    @Test
+    void wholesaleJsonNdjsonReportsV1() throws Exception {
+        writeBoth("manifest.json", "{\"pack\":{}}");
+        write(golden, "registry/tabs.ndjson", "{\"tab\":{\"id\":\"tab\"}}\n");
+        write(actual, "registry/tabs.ndjson", "{\"tab\":{\"id\":\"tab\"}}\n");
+        StringBuilder out = new StringBuilder();
+        assertEquals(1, DumpDiff.run(golden, actual, out));
+        assertTrue(out.toString().contains("v1 dump, re-export required"));
+    }
+
+    @Test
+    void preparedRecipeIndexDriftIsLoose() throws Exception {
+        write(
+                golden,
+                "data/mod/index/recipes/craft.ndjson",
+                "{\"$v\":2,\"shape\":\"rows\",\"kind\":\"prepared\"}\n"
+                        + "{\"id\":\"mod:one\",\"category\":\"mod:craft\",\"bucket\":\"data/mod/recipes/mod/craft/blocks/0.json\",\"inputs\":[],\"outputs\":[]}\n");
+        write(
+                actual,
+                "data/mod/index/recipes/craft.ndjson",
+                "{\"$v\":2,\"shape\":\"rows\",\"kind\":\"prepared\"}\n"
+                        + "{\"id\":\"mod:one\",\"category\":\"mod:craft\",\"bucket\":\"data/mod/recipes/mod/craft/blocks/1.json\",\"inputs\":[],\"outputs\":[]}\n");
+        assertEquals(0, DumpDiff.run(golden, actual, new StringBuilder()));
     }
 
     @Test

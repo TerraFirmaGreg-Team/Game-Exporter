@@ -22,6 +22,7 @@ import team.terrafirmagreg.exporter.dump.DataPaths;
 import team.terrafirmagreg.exporter.dump.DumpLayout;
 import team.terrafirmagreg.exporter.dump.artifact.ArtifactAddress;
 import team.terrafirmagreg.exporter.dump.io.DumpJson;
+import team.terrafirmagreg.exporter.dump.io.NdjsonScanners;
 import team.terrafirmagreg.exporter.engine.run.ExecutionOutputs;
 import team.terrafirmagreg.exporter.engine.run.RunScope;
 import team.terrafirmagreg.exporter.engine.run.RunTasks;
@@ -297,8 +298,10 @@ class RegistryWrites {
             }
         }
         if (!merged.isEmpty()) {
-            layout.writeNdjson(new ArtifactAddress.Root("registry/" + DataPaths.GROUPS + ".ndjson"), (ObjectNode)
-                    DumpJson.mapper().valueToTree(merged));
+            layout.writeNdjsonRows(
+                    new ArtifactAddress.Root("registry/" + DataPaths.GROUPS + ".ndjson"),
+                    merged.entrySet(),
+                    NdjsonScanners.treeObjects());
         }
     }
 }

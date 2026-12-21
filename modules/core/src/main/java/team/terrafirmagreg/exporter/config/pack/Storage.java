@@ -20,6 +20,7 @@ public final class Storage {
     public ConfigValue<Boolean> delete;
     public ConfigValue<Boolean> updateLatest;
     public ConfigValue<Boolean> dedup;
+    public ConfigValue<Boolean> allowVersionMismatch;
     public ConfigValue<Integer> concurrency;
     public ConfigValue<String> tableCodec;
     public ConfigValue<Map<String, String>> tableCodecs;
@@ -33,11 +34,12 @@ public final class Storage {
         prefix = cfg.value("prefix", "");
         region = cfg.value("region", "auto");
         pathStyle = cfg.value("pathStyle", true);
-        delete = cfg.value("delete", false);
+        delete = cfg.value("delete", true);
         updateLatest = cfg.value("updateLatest", true);
         dedup = cfg.value("dedup", true);
+        allowVersionMismatch = cfg.value("allowVersionMismatch", false);
         concurrency = cfg.value("concurrency", 8).validate(v -> v != null && v > 0);
-        tableCodec = cfg.value("tableCodec", "json").validate(Storage::validTableCodec);
+        tableCodec = cfg.value("tableCodec", "ndjson").validate(Storage::validTableCodec);
         tableCodecs = cfg.value("tableCodecs", Map.<String, String>of(), ValueCodec.mapOf(ValueCodec.STRING))
                 .validate(Storage::validTableCodecs);
         compression = cfg.value("compression", "gzip").validate(v -> "gzip".equals(v) || "none".equals(v));
@@ -59,7 +61,7 @@ public final class Storage {
     }
 
     private static boolean validTableCodec(String codec) {
-        return "json".equals(codec) || "ndjson".equals(codec);
+        return "ndjson".equals(codec);
     }
 
     private static boolean validTableCodecs(Map<String, String> codecs) {
@@ -68,7 +70,7 @@ public final class Storage {
         }
         try {
             new EncodingPolicy(
-                    DocumentCodec.JSON,
+                    DocumentCodec.NDJSON,
                     codecs.entrySet().stream()
                             .collect(Collectors.toMap(Map.Entry::getKey, e -> DocumentCodec.parse(e.getValue()))),
                     Compression.GZIP);

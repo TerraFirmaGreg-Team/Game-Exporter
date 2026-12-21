@@ -83,6 +83,10 @@ final class TaskPool {
         return pending.size();
     }
 
+    int imageSlotsAvailable() {
+        return imageSlots.availablePermits();
+    }
+
     void reapCompleted() throws IOException {
         reapCompletedQuietly();
         throwIfFailure();
@@ -168,7 +172,7 @@ final class TaskPool {
             long nowNs = System.nanoTime();
             if (heartbeatMs > 0 && nowNs - lastBeatNs >= TimeUnit.MILLISECONDS.toNanos(heartbeatMs)) {
                 long elapsedMs = TimeUnit.NANOSECONDS.toMillis(nowNs - startNs);
-                LOG.info("Dump tasks draining remaining={} elapsedMs={}", remaining, elapsedMs);
+                LOG.info("Dump tasks draining remaining={} elapsed={}", remaining, ExportLog.humanMs(elapsedMs));
                 progress.onHeartbeat(remaining, elapsedMs);
                 lastBeatNs = nowNs;
             }
@@ -186,7 +190,9 @@ final class TaskPool {
             }
         }
         if (started) {
-            LOG.info("Dump tasks drained elapsedMs={}", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs));
+            LOG.info(
+                    "Dump tasks drained in {}",
+                    ExportLog.humanMs(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)));
         }
         throwIfFailure();
     }
@@ -195,30 +201,42 @@ final class TaskPool {
         long startNs = System.nanoTime();
         long lastBeatNs = startNs;
         int index = 0;
-        while (index < batch.size()) {
-            cancellation.throwIfCancelled();
-            caller.pump();
-            Future<?> future = batch.get(index);
-            try {
-                future.get(WAIT_SLICE_MS, TimeUnit.MILLISECONDS);
-                index++;
-            } catch (TimeoutException e) {
-                long nowNs = System.nanoTime();
-                if (heartbeatMs > 0 && nowNs - lastBeatNs >= TimeUnit.MILLISECONDS.toNanos(heartbeatMs)) {
-                    int remaining = batch.size() - index;
-                    long elapsedMs = TimeUnit.NANOSECONDS.toMillis(nowNs - startNs);
-                    LOG.info("Dump tasks draining remaining={} elapsedMs={}", remaining, elapsedMs);
-                    progress.onHeartbeat(remaining, elapsedMs);
-                    lastBeatNs = nowNs;
+        InterruptedException interruption = null;
+        try {
+            while (index < batch.size()) {
+                if (interruption == null) {
+                    cancellation.throwIfCancelled();
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                caller.pump();
+                Future<?> future = batch.get(index);
+                try {
+                    future.get(WAIT_SLICE_MS, TimeUnit.MILLISECONDS);
+                    index++;
+                } catch (TimeoutException e) {
+                    long nowNs = System.nanoTime();
+                    if (heartbeatMs > 0 && nowNs - lastBeatNs >= TimeUnit.MILLISECONDS.toNanos(heartbeatMs)) {
+                        int remaining = batch.size() - index;
+                        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(nowNs - startNs);
+                        LOG.info(
+                                "Dump tasks draining remaining={} elapsed={}", remaining, ExportLog.humanMs(elapsedMs));
+                        progress.onHeartbeat(remaining, elapsedMs);
+                        lastBeatNs = nowNs;
+                    }
+                } catch (InterruptedException e) {
+                    if (interruption == null) {
+                        interruption = e;
+                    }
+                    Thread.interrupted();
+                } catch (Exception e) {
+                    recordFailure(unwrap(e.getCause() != null ? e.getCause() : e));
+                    index++;
+                }
+            }
+        } finally {
+            if (interruption != null) {
                 cancellation.cancel();
-                recordFailure(e);
-                index++;
-            } catch (Exception e) {
-                recordFailure(unwrap(e.getCause() != null ? e.getCause() : e));
-                index++;
+                recordFailure(interruption);
+                Thread.currentThread().interrupt();
             }
         }
     }

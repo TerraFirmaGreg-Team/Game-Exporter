@@ -84,6 +84,28 @@ public final class EmiRecipeSource implements RecipeSource {
         return EmiCardPipe.run(client, scope, filter, cards, recipes, layout);
     }
 
+    @Override
+    public RecipeSnapshot capture(
+            RunScope scope,
+            ModIdFilter filter,
+            RecipeCardSink cards,
+            ComponentOptions options,
+            DumpLayout layout,
+            team.terrafirmagreg.exporter.data.recipe.capture.RecipeLayoutPass.EntrySink entries)
+            throws IOException {
+        if (!isAvailable()) {
+            return RecipeSnapshot.empty();
+        }
+        Minecraft client = Minecraft.getInstance();
+        if (client == null) {
+            ExportLog.warn("skipped: no Minecraft client");
+            return RecipeSnapshot.empty();
+        }
+        RecipesComponentConfig recipes =
+                options instanceof RecipesComponentConfig r ? r : RecipesComponentConfig.defaults();
+        return EmiCardPipe.run(client, scope, filter, cards, recipes, layout, entries);
+    }
+
     public static String stackId(EmiIngredient ingredient) {
         if (ingredient == null || ingredient.isEmpty()) {
             return null;

@@ -149,30 +149,12 @@ final class MemberGrid {
             return widget;
         }
         Interaction trimmed = new Interaction(
-                interaction.kind(), interaction.id(), interaction.amount(), interaction.chance(), List.of());
-        return new CardWidget(
-                widget.x(),
-                widget.y(),
-                widget.w(),
-                widget.h(),
-                widget.role(),
-                trimmed,
-                widget.text(),
-                widget.texture(),
-                widget.u(),
-                widget.v(),
-                widget.regionW(),
-                widget.regionH(),
-                widget.time(),
-                widget.horizontal(),
-                widget.endToStart(),
-                widget.fullToEmpty(),
-                widget.textureW(),
-                widget.textureH(),
-                widget.tooltip(),
-                widget.component(),
-                widget.color(),
-                widget.shadow(),
-                widget.tooltipComponents());
+                interaction.kind(),
+                interaction.id(),
+                interaction.amount(),
+                interaction.chance(),
+                List.of(),
+                interaction.paint());
+        return widget.withInteraction(trimmed);
     }
 }

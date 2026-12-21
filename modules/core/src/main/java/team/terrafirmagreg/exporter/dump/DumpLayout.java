@@ -10,6 +10,9 @@ import team.terrafirmagreg.exporter.dump.artifact.ArtifactAddress;
 import team.terrafirmagreg.exporter.dump.io.ArtifactAddressRenderer;
 import team.terrafirmagreg.exporter.dump.io.DumpWriter;
 import team.terrafirmagreg.exporter.dump.io.IOConsumer;
+import team.terrafirmagreg.exporter.dump.io.NdjsonRows;
+import team.terrafirmagreg.exporter.dump.io.NdjsonScanner;
+import team.terrafirmagreg.exporter.dump.io.NdjsonWriter;
 import team.terrafirmagreg.exporter.dump.transaction.ArtifactWriter;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -17,7 +20,7 @@ public record DumpLayout(Path root, DumpWriter writer, ArtifactWriter artifacts)
     public static final String MANIFEST = "manifest.json";
     public static final String META = "meta";
     public static final String SCHEMA_DUMP = "manifest";
-    public static final String LAYOUT = "v3";
+    public static final String LAYOUT = "v4";
     public static final String OBJECTS = "objects";
 
     public DumpLayout {
@@ -48,19 +51,15 @@ public record DumpLayout(Path root, DumpWriter writer, ArtifactWriter artifacts)
         write(address, out -> writer.writeJson(out, value));
     }
 
-    public void writeNdjson(ArtifactAddress address, ObjectNode root) throws IOException {
-        write(address, out -> writer.writeNdjson(out, root));
+    public void writeNdjsonRows(ArtifactAddress address, ObjectNode rows, NdjsonScanner<ObjectNode> scanner)
+            throws IOException {
+        writeNdjsonRows(address, NdjsonRows.objects(rows), scanner);
     }
 
-    public void writeTable(ArtifactAddress address, Map<String, ?> table) throws IOException {
-        String relative = new ArtifactAddressRenderer(root).relative(address);
-        if (relative.endsWith(".ndjson")) {
-            write(address, out -> writer.writeNdjson(out, table.entrySet()));
-        } else if (relative.endsWith(".json")) {
-            writeJson(address, table);
-        } else {
-            throw new IllegalArgumentException("Table artifact must have a JSON or NDJSON address: " + relative);
-        }
+    public <T> void writeNdjsonRows(
+            ArtifactAddress address, Iterable<? extends Map.Entry<String, T>> rows, NdjsonScanner<T> scanner)
+            throws IOException {
+        write(address, out -> NdjsonWriter.writeRows(out, rows, scanner));
     }
 
     private void write(ArtifactAddress address, IOConsumer<OutputStream> content) throws IOException {
@@ -189,8 +188,9 @@ public record DumpLayout(Path root, DumpWriter writer, ArtifactWriter artifacts)
         return AssetPaths.recipeTextureSrc(recipePath);
     }
 
-    public static String pageSrc(EntryKind section, int page) {
-        return AssetPaths.atlasPageSrc(section, page);
+    public static String recipeImageSrc(String namespace, String recipePath) {
+        return AssetPaths.ASSETS + "/" + DumpPaths.requireModId(namespace) + "/"
+                + AssetPaths.recipeTextureSrc(recipePath);
     }
 
     public String relative(Path file) {

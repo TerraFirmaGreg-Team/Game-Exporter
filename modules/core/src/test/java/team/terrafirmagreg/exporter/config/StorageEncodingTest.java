@@ -23,6 +23,7 @@ class StorageEncodingTest {
         cfg.verify();
         storage.validate();
         assertEquals(EncodingPolicy.defaults(), StorageOptions.of(storage).encoding());
+        assertFalse(StorageOptions.of(storage).allowVersionMismatch());
         assertEquals(
                 EncodingPolicy.defaults(),
                 new StorageOptions("off", "", "", "", "", "auto", true, false, true, true, 8).encoding());
@@ -34,13 +35,15 @@ class StorageEncodingTest {
         var cfg = Configs.memory("json");
         storage.bind(cfg.section("storage"));
         storage.tableCodec.set("ndjson");
-        storage.tableCodecs.set(Map.of("registry/items.json", "json", "registry/blocks.ndjson", "ndjson"));
+        storage.tableCodecs.set(Map.of("registry/blocks.ndjson", "ndjson"));
         storage.compression.set("none");
+        storage.allowVersionMismatch.set(true);
         cfg.verify();
         storage.validate();
+        assertTrue(StorageOptions.of(storage).allowVersionMismatch());
         EncodingPolicy encoding = StorageOptions.of(storage).encoding();
         assertEquals(DocumentCodec.NDJSON, encoding.tableCodec());
-        assertEquals(DocumentCodec.JSON, encoding.codecFor("registry/items.json"));
+        assertEquals(DocumentCodec.NDJSON, encoding.codecFor("registry/blocks.ndjson"));
         assertEquals(Compression.NONE, encoding.compression());
     }
 
@@ -50,10 +53,12 @@ class StorageEncodingTest {
         var cfg = Configs.memory("json");
         storage.bind(cfg.section("storage"));
         assertThrows(Exception.class, () -> storage.tableCodec.set("binary"));
+        assertThrows(Exception.class, () -> storage.tableCodec.set("json"));
         assertThrows(Exception.class, () -> storage.tableCodec.set(""));
         assertThrows(Exception.class, () -> storage.compression.set("zip"));
-        assertThrows(Exception.class, () -> storage.tableCodecs.set(Map.of("../bad.json", "json")));
-        assertThrows(Exception.class, () -> storage.tableCodecs.set(Map.of("a.json", "unknown")));
+        assertThrows(Exception.class, () -> storage.tableCodecs.set(Map.of("../bad.ndjson", "ndjson")));
+        assertThrows(Exception.class, () -> storage.tableCodecs.set(Map.of("a.ndjson", "unknown")));
+        assertThrows(Exception.class, () -> storage.tableCodecs.set(Map.of("a.ndjson", "json")));
     }
 
     @Test
@@ -61,15 +66,15 @@ class StorageEncodingTest {
         Path path = dir.resolve("storage.json");
         Files.writeString(
                 path,
-                "{\"tableCodec\":\"ndjson\",\"tableCodecs\":{\"registry/items.json\":\"json\"},\"compression\":\"none\"}");
+                "{\"tableCodec\":\"ndjson\",\"tableCodecs\":{\"registry/items.ndjson\":\"ndjson\"},\"compression\":\"none\"}");
         try (var cfg = Configs.builder(path).strict().open()) {
             Storage storage = new Storage();
             storage.bind(cfg.view());
             cfg.verify();
             storage.validate();
-            assertEquals(Map.of("registry/items.json", "json"), storage.tableCodecs.get());
+            assertEquals(Map.of("registry/items.ndjson", "ndjson"), storage.tableCodecs.get());
             assertEquals(
-                    DocumentCodec.JSON, StorageOptions.of(storage).encoding().codecFor("registry/items.json"));
+                    DocumentCodec.NDJSON, StorageOptions.of(storage).encoding().codecFor("registry/items.ndjson"));
         }
         Files.writeString(path, "{\"tableCodecs\":{\"a.json\":42}}");
         assertThrows(Exception.class, () -> {

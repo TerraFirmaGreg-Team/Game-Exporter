@@ -1,13 +1,9 @@
 package team.terrafirmagreg.exporter.assets.atlas.dump;
 
 import java.awt.image.BufferedImage;
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.*;
 import lombok.experimental.UtilityClass;
 import team.terrafirmagreg.exporter.assets.atlas.ArgbImage;
-import team.terrafirmagreg.exporter.dump.io.DumpHashes;
 
 @UtilityClass
 public class ShelfAtlasPacker {
@@ -82,59 +78,6 @@ public class ShelfAtlasPacker {
                     sprite.height());
         }
         return atlas;
-    }
-
-    public static String sourceHash(BufferedImage source, List<ShelfSprite> sprites) {
-        MessageDigest digest = DumpHashes.sha256Digest();
-        digest.update("block-v2:".getBytes(StandardCharsets.UTF_8));
-        int sourceWidth = source.getWidth();
-        int sourceHeight = source.getHeight();
-        digest.update((sourceWidth + "x" + sourceHeight + ":").getBytes(StandardCharsets.UTF_8));
-        ByteBuffer pixel = ByteBuffer.allocate(4);
-        int[] pixels = ArgbImage.pixels(source);
-        for (ShelfSprite sprite : sprites) {
-            digest.update((sprite.id()
-                            + "@"
-                            + sprite.sourceX()
-                            + ","
-                            + sprite.sourceY()
-                            + ","
-                            + sprite.width()
-                            + "x"
-                            + sprite.height()
-                            + ":")
-                    .getBytes(StandardCharsets.UTF_8));
-            int maxX = Math.min(sprite.sourceX() + sprite.width(), sourceWidth);
-            int maxY = Math.min(sprite.sourceY() + sprite.height(), sourceHeight);
-            for (int y = sprite.sourceY(); y < maxY; y++) {
-                for (int x = sprite.sourceX(); x < maxX; x++) {
-                    pixel.clear();
-                    pixel.putInt(pixels[y * sourceWidth + x]);
-                    digest.update(pixel.array());
-                }
-            }
-        }
-        return HexFormat.of().formatHex(digest.digest());
-    }
-
-    public static String layoutHash(ShelfPlan plan) {
-        StringBuilder input =
-                new StringBuilder("block-v2:").append(plan.width()).append('x').append(plan.height());
-        for (Map.Entry<ShelfSprite, ShelfPlacement> entry : plan.placements().entrySet()) {
-            ShelfSprite sprite = entry.getKey();
-            ShelfPlacement p = entry.getValue();
-            input.append(':')
-                    .append(sprite.id())
-                    .append('@')
-                    .append(p.x())
-                    .append(',')
-                    .append(p.y())
-                    .append(',')
-                    .append(p.width())
-                    .append('x')
-                    .append(p.height());
-        }
-        return DumpHashes.sha256(input.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     private static int nextPowerOfTwo(int value) {

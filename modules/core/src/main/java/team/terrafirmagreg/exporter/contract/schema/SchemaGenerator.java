@@ -18,11 +18,17 @@ import java.lang.reflect.AnnotatedType;
 import java.lang.reflect.Field;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
+import team.terrafirmagreg.exporter.contract.dto.ndjson.StringRow;
+import team.terrafirmagreg.exporter.contract.dto.recipe.PreparedRecipeRow;
 import team.terrafirmagreg.exporter.contract.id.ResourceId;
+import team.terrafirmagreg.exporter.dump.io.NdjsonScanners;
+import team.terrafirmagreg.exporter.dump.io.NdjsonWriter;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -143,15 +149,64 @@ public final class SchemaGenerator {
         inlineNullableDefinitions(result);
         result.put("$schema", DRAFT_2020_12);
         result.put("$id", schema.id());
-        if (schema.schemaConst() != null) {
+        if (schema.shape() == WireShape.DOCUMENT) {
             JsonNode properties = result.get("properties");
             if (properties instanceof ObjectNode objectProperties) {
                 ObjectNode schemaProperty = result.objectNode();
-                schemaProperty.put("const", schema.schemaConst());
+                schemaProperty.put("const", schema.id());
                 objectProperties.set("schema", schemaProperty);
             }
+        } else {
+            stampNdjsonConstants(result, schema.type());
         }
         return result;
+    }
+
+    private static void stampNdjsonConstants(ObjectNode root, Type documentType) {
+        JsonNode properties = root.get("properties");
+        if (!(properties instanceof ObjectNode objectProperties)) {
+            return;
+        }
+        JsonNode envelopeNode = resolveRef(root, objectProperties.get("envelope"));
+        if (!(envelopeNode instanceof ObjectNode envelope)
+                || !(envelope.get("properties") instanceof ObjectNode envelopeProperties)) {
+            return;
+        }
+        putIntConst(envelopeProperties.get(NdjsonWriter.VERSION_FIELD), NdjsonWriter.WIRE_VERSION);
+        putStringConst(envelopeProperties.get(NdjsonWriter.SHAPE_FIELD), NdjsonWriter.ROWS_SHAPE);
+        if (documentType instanceof ParameterizedType parameterized
+                && parameterized.getActualTypeArguments().length == 2) {
+            Type rowType = parameterized.getActualTypeArguments()[1];
+            if (rowType == StringRow.class) {
+                putStringConst(envelopeProperties.get(NdjsonScanners.KIND_FIELD), NdjsonScanners.STRINGS_KIND);
+            } else if (rowType == PreparedRecipeRow.class) {
+                putStringConst(envelopeProperties.get(NdjsonScanners.KIND_FIELD), NdjsonScanners.PREPARED_KIND);
+            }
+        }
+    }
+
+    private static JsonNode resolveRef(ObjectNode root, JsonNode node) {
+        if (!(node instanceof ObjectNode object) || !(object.get("$ref") instanceof JsonNode ref) || !ref.isString()) {
+            return node;
+        }
+        String prefix = "#/$defs/";
+        String target = ref.asString();
+        if (!target.startsWith(prefix) || !(root.get("$defs") instanceof ObjectNode definitions)) {
+            return node;
+        }
+        return definitions.get(target.substring(prefix.length()));
+    }
+
+    private static void putIntConst(JsonNode node, int value) {
+        if (node instanceof ObjectNode object) {
+            object.put("const", value);
+        }
+    }
+
+    private static void putStringConst(JsonNode node, String value) {
+        if (node instanceof ObjectNode object) {
+            object.put("const", value);
+        }
     }
 
     private static void inlineNullableDefinitions(ObjectNode root) {

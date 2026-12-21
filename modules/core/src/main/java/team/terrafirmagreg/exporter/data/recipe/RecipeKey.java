@@ -23,12 +23,4 @@ public class RecipeKey {
         int sep = key.indexOf(SCOPE);
         return sep < 0 ? key : key.substring(sep + 1);
     }
-
-    public static String categoryOf(String key) {
-        if (key == null) {
-            return "";
-        }
-        int sep = key.indexOf(SCOPE);
-        return sep < 0 ? "" : key.substring(0, sep);
-    }
 }

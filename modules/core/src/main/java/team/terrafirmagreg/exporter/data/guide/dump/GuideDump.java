@@ -88,13 +88,13 @@ public class GuideDump {
         scope.metrics().record("data.guide.shapeMs", metrics.timings().get("shape"));
         scope.metrics().record("data.guide.ioDrainMs", metrics.timings().get("ioDrain"));
         ExportLog.info(
-                "writeSnapshotMs={} books={} files={} shapeMs={} ioDrainMs={} langKeysMs={}",
-                metrics.timings().get("total"),
+                "{} books, {} files in {} (shape={} ioDrain={} langKeys={})",
                 snapshot.books().size(),
                 writes.size(),
-                metrics.timings().get("shape"),
-                metrics.timings().get("ioDrain"),
-                TimeUnit.NANOSECONDS.toMillis(langKeysNs.get()));
+                ExportLog.humanMs(metrics.timings().get("total")),
+                ExportLog.humanMs(metrics.timings().get("shape")),
+                ExportLog.humanMs(metrics.timings().get("ioDrain")),
+                ExportLog.humanMs(TimeUnit.NANOSECONDS.toMillis(langKeysNs.get())));
         return result;
     }
 

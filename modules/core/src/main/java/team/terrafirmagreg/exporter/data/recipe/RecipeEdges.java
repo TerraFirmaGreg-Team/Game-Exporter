@@ -12,6 +12,7 @@ import java.util.TreeSet;
 import team.terrafirmagreg.exporter.contract.dto.recipe.*;
 import team.terrafirmagreg.exporter.contract.ref.ReferenceKind;
 import team.terrafirmagreg.exporter.contract.ref.TaggedReference;
+import team.terrafirmagreg.exporter.data.recipe.spool.EdgeRefCodec;
 import team.terrafirmagreg.exporter.data.registry.RegistryChannels;
 import team.terrafirmagreg.exporter.data.tag.dump.TagDump;
 import team.terrafirmagreg.exporter.engine.run.ExecutionContext;
@@ -24,6 +25,10 @@ public final class RecipeEdges {
     public static RecipeEdges from(ExportSpec request, ExecutionContext context) {
         if (!request.resolvedComponents().contains(ComponentKeys.DATA_RECIPES)) {
             return EMPTY;
+        }
+        RecipeEdges edges = context.findMerged(RecipeChannels.EDGES).orElse(null);
+        if (edges != null) {
+            return edges;
         }
         Map<String, RecipeEntry> recipes =
                 context.findMerged(RecipeChannels.BY_ID).orElse(Map.of());
@@ -38,6 +43,14 @@ public final class RecipeEdges {
     private final Map<String, List<String>> producedBy;
     private final Map<String, List<String>> tagsUsedBy;
     private final Map<String, List<String>> tagsProducedBy;
+
+    public static RecipeEdges of(
+            Map<String, List<String>> usedBy,
+            Map<String, List<String>> producedBy,
+            Map<String, List<String>> tagsUsedBy,
+            Map<String, List<String>> tagsProducedBy) {
+        return new RecipeEdges(usedBy, producedBy, tagsUsedBy, tagsProducedBy);
+    }
 
     private RecipeEdges(
             Map<String, List<String>> usedBy,
@@ -76,6 +89,47 @@ public final class RecipeEdges {
         return new RecipeEdges(freeze(used), freeze(produced), freeze(tagsUsed), freeze(tagsProduced));
     }
 
+    public static RecipeEdges invertSpooled(List<SpooledRefs> sortedRecipes) {
+        if (sortedRecipes == null || sortedRecipes.isEmpty()) {
+            return EMPTY;
+        }
+        Map<String, ObjectLinkedOpenHashSet<String>> used = new TreeMap<>();
+        Map<String, ObjectLinkedOpenHashSet<String>> produced = new TreeMap<>();
+        Map<String, ObjectLinkedOpenHashSet<String>> tagsUsed = new TreeMap<>();
+        Map<String, ObjectLinkedOpenHashSet<String>> tagsProduced = new TreeMap<>();
+        for (SpooledRefs recipe : sortedRecipes) {
+            if (recipe == null || recipe.recipeId() == null) {
+                continue;
+            }
+            for (String encoded : recipe.inRefs()) {
+                addEncoded(used, tagsUsed, encoded, recipe.recipeId());
+            }
+            for (String encoded : recipe.outRefs()) {
+                addEncoded(produced, tagsProduced, encoded, recipe.recipeId());
+            }
+        }
+        return new RecipeEdges(freeze(used), freeze(produced), freeze(tagsUsed), freeze(tagsProduced));
+    }
+
+    public record SpooledRefs(String scopedKey, String recipeId, List<String> inRefs, List<String> outRefs) {}
+
+    private static void addEncoded(
+            Map<String, ObjectLinkedOpenHashSet<String>> content,
+            Map<String, ObjectLinkedOpenHashSet<String>> tags,
+            String encoded,
+            String recipeId) {
+        ReferenceKind kind = EdgeRefCodec.kindOf(encoded);
+        String id = EdgeRefCodec.idOf(encoded);
+        if (kind == null || id == null || id.isBlank()) {
+            return;
+        }
+        if (kind.tagKind()) {
+            put(tags, TagDump.dumpId(kind.entryKind().folder(), id), recipeId);
+        } else {
+            put(content, id, recipeId);
+        }
+    }
+
     private static void add(
             Map<String, ObjectLinkedOpenHashSet<String>> content,
             Map<String, ObjectLinkedOpenHashSet<String>> tags,
@@ -103,7 +157,7 @@ public final class RecipeEdges {
         return Collections.unmodifiableMap(out);
     }
 
-    private static Io io(RecipeEntry recipeEntry, RecipeCategoryLayout layout) {
+    public static Io io(RecipeEntry recipeEntry, RecipeCategoryLayout layout) {
         Map<String, String> roles = new Object2ObjectOpenHashMap<>();
         if (layout != null && layout.slots() != null) {
             for (RecipeLayoutSlot slot : layout.slots().values()) {
@@ -204,5 +258,5 @@ public final class RecipeEdges {
         return tagsProducedBy.getOrDefault(tagId, List.of());
     }
 
-    private record Io(List<TaggedReference> in, List<TaggedReference> out) {}
+    public record Io(List<TaggedReference> in, List<TaggedReference> out) {}
 }

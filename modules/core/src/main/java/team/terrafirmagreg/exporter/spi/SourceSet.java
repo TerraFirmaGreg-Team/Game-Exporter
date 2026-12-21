@@ -53,10 +53,6 @@ public final class SourceSet<S extends CaptureSource> {
         return available.isEmpty() ? null : available.getFirst();
     }
 
-    public MergePolicy policy() {
-        return policy;
-    }
-
     public List<String> diagnostics() {
         return List.copyOf(diagnostics);
     }

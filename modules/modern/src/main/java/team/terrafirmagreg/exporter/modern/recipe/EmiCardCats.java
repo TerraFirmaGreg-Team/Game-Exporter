@@ -37,6 +37,12 @@ class EmiCardCats {
         return (flags(category) & ANIMATED) != 0;
     }
 
+    static void reset() {
+        FLAGS.clear();
+        GRID_CHECKED.clear();
+        CAT_PROBES.clear();
+    }
+
     static boolean markIndividual(String category) {
         return mark(category, INDIVIDUAL);
     }
@@ -54,10 +60,28 @@ class EmiCardCats {
     }
 
     static void markSyncProbe(String category) {
-        if ((flags(category) & ASYNC) == 0
+        if ((flags(category) & (ASYNC | ANIMATED | INDIVIDUAL)) == 0
                 && CAT_PROBES.merge(category, 1, Integer::sum) >= PROBE_CARDS
                 && mark(category, SYNC)) {
-            ExportLog.info("EMI card category {} classified sync ({} stable probes)", category, PROBE_CARDS);
+            ExportLog.debug("EMI card category {} classified sync ({} stable probes)", category, PROBE_CARDS);
+        }
+    }
+
+    static String summary() {
+        StringBuilder sb = new StringBuilder();
+        appendCount(sb, "sync", syncCats().size());
+        appendCount(sb, "animated", animatedCats().size());
+        appendCount(sb, "async", asyncCats().size());
+        appendCount(sb, "individual", individualCats().size());
+        return sb.toString().trim();
+    }
+
+    private static void appendCount(StringBuilder sb, String key, int value) {
+        if (value != 0) {
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(value).append(' ').append(key);
         }
     }
 
@@ -81,6 +105,12 @@ class EmiCardCats {
         boolean[] added = {false};
         FLAGS.compute(category, (key, value) -> {
             int current = value == null ? 0 : value;
+            if ((bit & (ASYNC | ANIMATED | INDIVIDUAL)) != 0) {
+                current &= ~SYNC;
+            }
+            if (bit == SYNC && (current & (ASYNC | ANIMATED | INDIVIDUAL)) != 0) {
+                return current;
+            }
             added[0] = (current & bit) == 0;
             return current | bit;
         });

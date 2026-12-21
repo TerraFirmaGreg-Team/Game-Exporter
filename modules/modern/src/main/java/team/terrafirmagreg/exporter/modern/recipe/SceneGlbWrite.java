@@ -7,6 +7,8 @@ import java.util.IntSummaryStatistics;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import team.terrafirmagreg.exporter.contract.id.ResourceId;
@@ -19,6 +21,7 @@ import team.terrafirmagreg.exporter.modern.model.GuideMultiblocks;
 import team.terrafirmagreg.exporter.modern.model.SceneCapture;
 import team.terrafirmagreg.exporter.util.ExportLog;
 
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 final class SceneGlbWrite {
 
     private final DumpLayout layout;
@@ -28,21 +31,6 @@ final class SceneGlbWrite {
     private final Map<String, Map<String, Object>> multiblocks;
     private final Map<String, Map<String, Object>> sceneExtras;
     private BufferedImage blockAtlas;
-
-    SceneGlbWrite(
-            DumpLayout layout,
-            RunScope scope,
-            Map<String, SceneCapture.Result> scenes,
-            Map<String, String> sceneCategories,
-            Map<String, Map<String, Object>> multiblocks,
-            Map<String, Map<String, Object>> sceneExtras) {
-        this.layout = layout;
-        this.scope = scope;
-        this.scenes = scenes;
-        this.sceneCategories = sceneCategories;
-        this.multiblocks = multiblocks;
-        this.sceneExtras = sceneExtras;
-    }
 
     void write() throws Exception {
         if (scenes.isEmpty() || layout == null) {
@@ -115,9 +103,11 @@ final class SceneGlbWrite {
             if (!def.isEmpty()) {
                 multiblocks.put(entry.getKey(), def);
             }
-            Map<String, Object> extra = SceneExtras.extra(scene);
-            if (!extra.isEmpty()) {
-                sceneExtras.put(entry.getKey(), extra);
+            if (!sceneExtras.containsKey(entry.getKey())) {
+                Map<String, Object> extra = SceneExtras.extra(scene);
+                if (!extra.isEmpty()) {
+                    sceneExtras.put(entry.getKey(), extra);
+                }
             }
         }
         if (!pending.isEmpty()) {

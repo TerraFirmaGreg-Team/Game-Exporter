@@ -17,6 +17,7 @@
         "SceneBlockCaptureMixin",
         "SceneBlockEntityCaptureMixin",
         "SceneItemCaptureMixin",
+        "SceneItemModelMixin",
         "SceneTextCaptureMixin",
         "SceneFluidCaptureMixin",
         "SceneEntityCaptureMixin",
@@ -29,13 +30,19 @@
         "EmiAgnosMixin",
         "EmiListIngredientMixin",
         "EmiGeneratedSlotMixin",
+        "EmiSlotWidgetMixin",
         "TmrvIngredientCollectorMixin",
+        "TypedItemStackMixin",
         "ClientTextTooltipAccessor",
         "ClientLanguageMixin",
+        "ClientLanguageConcatMixin",
         "EmiInfoRecipeMixin",
+        "FrameTimeFreezeMixin",
         "UtilFreezeMixin",
         "LevelFreezeMixin",
-        "AliLootHeightMixin"
+        "AliLootHeightMixin",
+        "RenderSystemAccessor",
+        "BlitUploadMixin"
     ],
     "refmap": "exporter.mixins.refmap.json",
     "required": true

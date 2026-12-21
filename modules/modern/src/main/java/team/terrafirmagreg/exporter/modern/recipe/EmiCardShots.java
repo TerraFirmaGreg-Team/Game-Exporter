@@ -11,32 +11,25 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.client.Minecraft;
 import team.terrafirmagreg.exporter.assets.atlas.ArgbImage;
-import team.terrafirmagreg.exporter.assets.atlas.CaptureMetrics;
 import team.terrafirmagreg.exporter.data.recipe.capture.CardShot;
 import team.terrafirmagreg.exporter.data.recipe.capture.CardWidget;
+import team.terrafirmagreg.exporter.data.recipe.capture.PaintEvidence;
 import team.terrafirmagreg.exporter.data.recipe.capture.RecipeCardImage;
 import team.terrafirmagreg.exporter.data.recipe.capture.RecipeCardSink;
+import team.terrafirmagreg.exporter.data.recipe.capture.RedundantItemZones;
 import team.terrafirmagreg.exporter.dump.DumpLayout;
 import team.terrafirmagreg.exporter.engine.run.RunScope;
 import team.terrafirmagreg.exporter.engine.spec.options.RecipesComponentConfig;
 import team.terrafirmagreg.exporter.modern.model.SceneCapture;
+import team.terrafirmagreg.exporter.modern.recipe.BatchSettler.CellGrid;
+import team.terrafirmagreg.exporter.modern.recipe.BatchSettler.CellSize;
+import team.terrafirmagreg.exporter.modern.recipe.BatchSettler.PendingCard;
 import team.terrafirmagreg.exporter.modern.texture.OffScreenRenderer;
 import team.terrafirmagreg.exporter.util.ExportLog;
 
 final class EmiCardShots implements AutoCloseable {
-
-    private static final int BATCH_CELLS = 256;
-    private static final int ASYNC_BATCH_CELLS = 64;
-    private static final int GRID_EDGE = 4096;
-    private static final long SCENE_AWAIT_SLICE_MS = 50;
 
     private final RecipeCardSink sink;
     private final RecipesComponentConfig options;
@@ -44,8 +37,6 @@ final class EmiCardShots implements AutoCloseable {
     private final RunScope scope;
     private final int savedMaxRecipeScreenHeight;
     private final CardStats stats = new CardStats();
-    private final Map<CellSize, List<PendingCard>> pendingBatch = new LinkedHashMap<>();
-    private final Map<CellSize, List<PendingCard>> deferredAsync = new LinkedHashMap<>();
     private final Map<String, CatPlan> catPlans = new HashMap<>();
     private final Map<String, SceneCapture.Result> scenes = new LinkedHashMap<>();
     private final Map<String, String> sceneCategories = new HashMap<>();
@@ -56,50 +47,16 @@ final class EmiCardShots implements AutoCloseable {
     private final Map<String, Map<String, Object>> multiblocks = new LinkedHashMap<>();
     private final Map<String, Map<String, Object>> sceneExtras = new LinkedHashMap<>();
     private final Map<String, String> categoryIcons = new LinkedHashMap<>();
+    private final Map<String, PaintEvidence> paintEvidence = new LinkedHashMap<>();
     private final Set<String> failedCards = new HashSet<>();
-    private final List<SceneJob> sceneJobs = new ArrayList<>();
-    private final Map<String, SceneJob> pendingScenes = new HashMap<>();
+    private final SceneJobs sceneJobs;
     private final EmiRecipeGui.Canvas canvas;
+    private final BatchSettler settler;
     private final boolean nullAllowed;
-    private OffScreenRenderer renderer;
-    private int fbW;
-    private int fbH;
     private int imageFailures;
     private int skippedTooLarge;
     private int cardsQueued;
-    private Map<CellSize, List<PendingCard>> lastQueue;
-    private int lastW = -1;
-    private int lastH;
-    private List<PendingCard> lastBatch;
     private final ExportLog.WarnCap warnCap = ExportLog.warnCapped(10);
-
-    private record CellSize(int w, int h) {}
-
-    private record CellGrid(int[] argb, int stride, boolean[] ok, SceneCapture.Result[] scenes) {}
-
-    private record ChunkCells(List<EmiRecipeGui.CardCell> cells, int guiW, int guiH) {}
-
-    private record PendingCard(
-            String id,
-            EmiRecipe recipe,
-            List<Widget> widgets,
-            List<team.terrafirmagreg.exporter.data.recipe.capture.CardWidget> dumpWidgets,
-            MemberGrid grid,
-            String category,
-            int displayW,
-            int displayH,
-            int pixelW,
-            int pixelH) {}
-
-    private record SceneJob(String id, String category, CompletableFuture<SceneOutcome> outcome) {}
-
-    private record SceneOutcome(
-            List<SceneCapture.DrawnText> texts,
-            List<SceneCapture.DrawnItem> items,
-            List<CardWidget> tips,
-            Map<String, Object> extra,
-            SceneCapture.Result glbScene,
-            long filterNs) {}
 
     private static final class CatPlan {
         private final boolean allowed;
@@ -113,6 +70,7 @@ final class EmiCardShots implements AutoCloseable {
     }
 
     private EmiCardShots(RecipeCardSink sink, RecipesComponentConfig options, DumpLayout layout, RunScope scope) {
+        this.sceneJobs = new SceneJobs(scope, stats, warnCap);
         this.sink = sink;
         this.options = options;
         this.layout = layout;
@@ -120,9 +78,8 @@ final class EmiCardShots implements AutoCloseable {
         this.nullAllowed = options.categoryAllowed(null);
         this.canvas = EmiRecipeGui.Canvas.create();
         var window = Minecraft.getInstance().getWindow();
-        this.fbW = window.getWidth();
-        this.fbH = window.getHeight();
-        this.renderer = windowSizedRenderer(window);
+        this.settler =
+                new BatchSettler(windowSizedRenderer(window), canvas, stats, warnCap, this::accept, this::reshoot);
         this.savedMaxRecipeScreenHeight = EmiConfig.maximumRecipeScreenHeight;
         EmiConfig.maximumRecipeScreenHeight = RecipeCardImage.WEBP_MAX_EDGE;
         EmiViewportHeight.floor(9 + 7 * 18 + 5);
@@ -133,8 +90,9 @@ final class EmiCardShots implements AutoCloseable {
             return;
         }
         try {
-            ensureFramebuffer(spec.contentW() * EmiRecipeGui.guiScale(), spec.contentH() * EmiRecipeGui.guiScale());
-            RecipeCardImage image = AliOverlay.capture(canvas, renderer, spec);
+            settler.ensureFramebuffer(
+                    spec.contentW() * EmiRecipeGui.guiScale(), spec.contentH() * EmiRecipeGui.guiScale());
+            RecipeCardImage image = AliOverlay.capture(canvas, settler.renderer(), spec);
             sinkAccept(imageId + ".overlay", category, image);
         } catch (VirtualMachineError e) {
             throw e;
@@ -202,36 +160,140 @@ final class EmiCardShots implements AutoCloseable {
             List<Widget> emiWidgets,
             List<team.terrafirmagreg.exporter.data.recipe.capture.CardWidget> dumpWidgets,
             MemberGrid grid) {
-        long startNs = System.nanoTime();
-        long captureNs = 0;
-        try {
-            long t = System.nanoTime();
-            EmiRecipe recipe = prepared.recipe();
+        return new Shot(recipeId, prepared, emiWidgets, dumpWidgets, grid).run();
+    }
+
+    Map<String, PaintEvidence> paintEvidence() {
+        return paintEvidence;
+    }
+
+    private void collectPaintEvidence(String id, SceneCapture.Result scene) {
+        if (id == null) {
+            return;
+        }
+        PaintEvidence next = scene == null
+                ? new PaintEvidence(null, null, null)
+                : new PaintEvidence(scene.suppressed(), scene.standard(), scene.rendered());
+        paintEvidence.compute(id, (key, prev) -> prev == null ? next : prev.union(next));
+    }
+
+    private final class Shot {
+        private final String recipeId;
+        private final EmiPreparedCard prepared;
+        private final List<Widget> emiWidgets;
+        private final List<team.terrafirmagreg.exporter.data.recipe.capture.CardWidget> dumpWidgets;
+        private final MemberGrid grid;
+
+        private EmiRecipe recipe;
+        private List<CardWidget> zoneWidgets;
+        private Integer viewH;
+        private int pw;
+        private int ph;
+        private int pageH;
+        private String sinkCategory;
+        private String category;
+        private String batchCategory;
+        private CatPlan plan;
+        private int catFlags;
+
+        private Shot(
+                String recipeId,
+                EmiPreparedCard prepared,
+                List<Widget> emiWidgets,
+                List<team.terrafirmagreg.exporter.data.recipe.capture.CardWidget> dumpWidgets,
+                MemberGrid grid) {
+            this.recipeId = recipeId;
+            this.prepared = prepared;
+            this.emiWidgets = emiWidgets;
+            this.dumpWidgets = dumpWidgets;
+            this.grid = grid;
+        }
+
+        private CardShot run() {
+            try {
+                recipe = prepared.recipe();
+                zoneWidgets = suppressionWidgets();
+                captureInfoText();
+                int displayW = prepared.displayW();
+                int displayH = prepared.displayH();
+                viewH = grid != null ? grid.templateDisplayHeight() : null;
+                pw = EmiRecipeGui.pixelW(displayW);
+                ph = viewH != null ? EmiRecipeGui.pixelH(viewH) : EmiRecipeGui.pixelH(displayH);
+                pageH = grid != null ? EmiRecipeGui.pixelH(grid.pageDisplayHeight()) : ph;
+                boolean tooLarge = RecipeCardImage.exceedsWebpEdge(pw, ph);
+                if (tooLarge) {
+                    skippedTooLarge++;
+                    return null;
+                }
+                boolean allowed = resolvePolicy();
+                if (!allowed) {
+                    stats.capped++;
+                    return null;
+                }
+                boolean capped = isCapped();
+                if (capped) {
+                    stats.capped++;
+                    return null;
+                }
+                Map<CellSize, List<PendingCard>> queue = selectQueue();
+                boolean settle = queue == settler.deferredAsync();
+                if (queue != null) {
+                    settler.enqueue(
+                            queue,
+                            new CellSize(pw, ph),
+                            PendingCard.builder()
+                                    .id(recipeId)
+                                    .recipe(recipe)
+                                    .widgets(emiWidgets)
+                                    .dumpWidgets(dumpWidgets)
+                                    .zoneWidgets(zoneWidgets)
+                                    .grid(grid)
+                                    .category(sinkCategory)
+                                    .displayW(displayW)
+                                    .displayH(displayH)
+                                    .pixelW(pw)
+                                    .pixelH(ph)
+                                    .concatFrom(prepared.concatFrom())
+                                    .build(),
+                            settle);
+                    return new CardShot(EmiRecipeGui.MARGIN, pw, pageH);
+                }
+                return captureDirect();
+            } catch (VirtualMachineError e) {
+                throw e;
+            } catch (Throwable t) {
+                imageFailures++;
+                warnCap.warn("card capture {} failed: {}", recipeId, t.toString());
+                return null;
+            }
+        }
+
+        private List<CardWidget> suppressionWidgets() {
+            List<CardWidget> captured = RedundantItemZones.positionalSource(
+                    prepared.widgets() == null ? List.of() : prepared.widgets().dumpWidgets());
+            if (captured == null) {
+                return null;
+            }
+            return grid == null ? captured : grid.compacted(captured);
+        }
+
+        private void captureInfoText() {
             if (recipe instanceof EmiInfoTextAccess access) {
                 EmiInfoText infoText = access.gameExporter$infoText();
                 if (infoText != null) {
                     infoTexts.put(recipeId, infoText);
                 }
             }
-            int displayW = prepared.displayW();
-            int displayH = prepared.displayH();
-            Integer viewH = grid != null ? grid.templateDisplayHeight() : null;
-            int pw = EmiRecipeGui.pixelW(displayW);
-            int ph = viewH != null ? EmiRecipeGui.pixelH(viewH) : EmiRecipeGui.pixelH(displayH);
-            int pageH = grid != null ? EmiRecipeGui.pixelH(grid.pageDisplayHeight()) : ph;
-            boolean tooLarge = RecipeCardImage.exceedsWebpEdge(pw, ph);
-            stats.geomNs += System.nanoTime() - t;
-            if (tooLarge) {
-                skippedTooLarge++;
-                return null;
-            }
-            t = System.nanoTime();
+        }
+
+        private boolean resolvePolicy() {
             String preparedCategory = prepared.category();
-            String sinkCategory = preparedCategory == null || preparedCategory.isEmpty() ? null : preparedCategory;
-            String category = pw <= GRID_EDGE && ph <= GRID_EDGE ? sinkCategory : null;
-            CatPlan plan = category == null ? null : catPlan(category);
+            sinkCategory = preparedCategory == null || preparedCategory.isEmpty() ? null : preparedCategory;
+            category = sinkCategory;
+            batchCategory = pw <= BatchSettler.GRID_EDGE && ph <= BatchSettler.GRID_EDGE ? category : null;
+            plan = category == null ? null : catPlan(category);
             boolean allowed = plan == null ? nullAllowed : plan.allowed;
-            int catFlags = 0;
+            catFlags = 0;
             if (allowed && category != null) {
                 catFlags = EmiCardCats.flags(category);
                 if (plan.individual && EmiCardCats.markIndividual(category)) {
@@ -239,89 +301,70 @@ final class EmiCardShots implements AutoCloseable {
                     catFlags |= EmiCardCats.INDIVIDUAL;
                 }
             }
-            stats.policyNs += System.nanoTime() - t;
-            if (!allowed) {
-                stats.capped++;
-                return null;
-            }
-            t = System.nanoTime();
+            return allowed;
+        }
+
+        private boolean isCapped() {
             int perCategory = options.maxCardsPerCategory();
             boolean capped = perCategory > 0 && category != null && ++plan.count > perCategory;
             int maxCards = options.maxCards();
-            capped = capped || (maxCards > 0 && cardsQueued >= maxCards);
-            stats.capsNs += System.nanoTime() - t;
-            if (capped) {
-                stats.capped++;
+            return capped || (maxCards > 0 && cardsQueued >= maxCards);
+        }
+
+        private Map<CellSize, List<PendingCard>> selectQueue() {
+            if (batchCategory == null || (catFlags & EmiCardCats.INDIVIDUAL) != 0) {
                 return null;
             }
-            t = System.nanoTime();
-            Map<CellSize, List<PendingCard>> queue = null;
-            boolean settle = false;
-            if (category != null && (catFlags & EmiCardCats.INDIVIDUAL) == 0) {
-                if ((catFlags & (EmiCardCats.SYNC | EmiCardCats.ANIMATED)) != 0 && !plan.individual) {
-                    stats.batched++;
-                    queue = pendingBatch;
-                } else if ((catFlags & EmiCardCats.ASYNC) != 0) {
-                    stats.deferred++;
-                    queue = deferredAsync;
-                    settle = true;
-                }
+            if ((catFlags & EmiCardCats.ASYNC) != 0) {
+                stats.deferred++;
+                return settler.deferredAsync();
             }
-            stats.dispatchNs += System.nanoTime() - t;
-            if (queue != null) {
-                t = System.nanoTime();
-                enqueue(
-                        queue,
-                        new CellSize(pw, ph),
-                        new PendingCard(
-                                recipeId,
-                                recipe,
-                                emiWidgets,
-                                dumpWidgets,
-                                grid,
-                                sinkCategory,
-                                displayW,
-                                displayH,
-                                pw,
-                                ph),
-                        settle);
-                stats.enqueueNs += System.nanoTime() - t;
-                return new CardShot(EmiRecipeGui.MARGIN, pw, pageH);
+            if ((catFlags & (EmiCardCats.SYNC | EmiCardCats.ANIMATED)) != 0 && !plan.individual) {
+                stats.batched++;
+                return settler.pendingBatch();
             }
-            t = System.nanoTime();
-            ensureFramebuffer(pw, ph);
-            stats.preNs += System.nanoTime() - t;
-            long captureStart = System.nanoTime();
+            return null;
+        }
+
+        private CardShot captureDirect() throws Exception {
+            settler.ensureFramebuffer(pw, ph);
             boolean expectScene = (catFlags & EmiCardCats.INDIVIDUAL) != 0 || expectsScene(sinkCategory);
-            EmiRecipeGui.CardCapture card =
-                    EmiRecipeGui.capture(canvas, renderer, recipe, emiWidgets, stats, viewH, expectScene);
-            captureNs = System.nanoTime() - captureStart;
-            t = System.nanoTime();
+            EmiRecipeGui.CardCapture card = EmiRecipeGui.capture(
+                    canvas,
+                    settler.renderer(),
+                    recipe,
+                    emiWidgets,
+                    zoneWidgets,
+                    prepared.concatFrom(),
+                    stats,
+                    viewH,
+                    expectScene);
             RecipeCardImage image = card.image();
             if (grid == null) {
                 if (expectScene && (card.scene() == null || !card.scene().hasScene())) {
-                    card = EmiRecipeGui.capture(canvas, renderer, recipe, emiWidgets, stats, viewH, true);
+                    card = EmiRecipeGui.capture(
+                            canvas,
+                            settler.renderer(),
+                            recipe,
+                            emiWidgets,
+                            zoneWidgets,
+                            prepared.concatFrom(),
+                            stats,
+                            viewH,
+                            true);
                     image = card.image();
                     stats.reshoots++;
                 }
-                queueScene(recipeId, sinkCategory, card.scene(), dumpWidgets);
+                queueScene(recipeId, sinkCategory, card.scene(), zoneWidgets);
                 if (expectScene && (card.scene() == null || !card.scene().hasScene())) {
                     warnCap.warn("individual card {} finished without a scene", recipeId);
                 }
             }
+            collectPaintEvidence(recipeId, card.scene());
             sinkAccept(recipeId, sinkCategory, deferred(image, dumpWidgets, recipeId));
             cardsQueued++;
             CardShot shot = new CardShot(EmiRecipeGui.MARGIN, image.width(), grid != null ? pageH : image.height());
-            stats.handoffNs += System.nanoTime() - t;
             return shot;
-        } catch (VirtualMachineError e) {
-            throw e;
-        } catch (Throwable t) {
-            imageFailures++;
-            warnCap.warn("card capture {} failed: {}", recipeId, t.toString());
-            return null;
-        } finally {
-            stats.bookkeepNs += System.nanoTime() - startNs - captureNs;
         }
     }
 
@@ -333,19 +376,13 @@ final class EmiCardShots implements AutoCloseable {
         if (scene == null) {
             return;
         }
-        long t = System.nanoTime();
-        SceneJob job =
-                new SceneJob(id, category, scope.tasks().supply(() -> filterScene(category, scene, dumpWidgets)));
-        sceneJobs.add(job);
-        pendingScenes.put(id, job);
-        stats.sceneQueueNs += System.nanoTime() - t;
+        sceneJobs.submit(id, category, () -> filterScene(category, scene, dumpWidgets));
     }
 
-    private SceneOutcome filterScene(
+    private SceneJobs.SceneOutcome filterScene(
             String category,
             SceneCapture.Result scene,
             List<team.terrafirmagreg.exporter.data.recipe.capture.CardWidget> dumpWidgets) {
-        long startNs = System.nanoTime();
         List<SceneCapture.DrawnText> texts =
                 scene.texts().isEmpty() ? List.of() : CardSceneFilter.dedupeTexts(scene.texts());
         List<SceneCapture.DrawnItem> items = CardSceneFilter.outsideSlots(scene.items(), dumpWidgets);
@@ -354,33 +391,34 @@ final class EmiCardShots implements AutoCloseable {
             List<SceneCapture.DrawnEntity> entities =
                     CardSceneFilter.entitiesOutsideSlots(scene.entities(), dumpWidgets);
             if (!options.glbAllowed(category)) {
-                Map<String, Object> extra = SceneExtras.extra(new SceneCapture.Result(
-                        Map.of(), List.of(), entities, List.of(), List.of(), scene.bounds(), null));
-                return new SceneOutcome(
-                        texts, items, tips, extra.isEmpty() ? null : extra, null, System.nanoTime() - startNs);
+                Map<String, Object> extra = SceneExtras.extra(SceneCapture.Result.builder()
+                        .blocks(Map.of())
+                        .items(List.of())
+                        .entities(entities)
+                        .texts(List.of())
+                        .tips(List.of())
+                        .bounds(scene.bounds())
+                        .build());
+                return new SceneJobs.SceneOutcome(texts, items, tips, extra.isEmpty() ? null : extra, null);
             }
             if (!scene.blocks().isEmpty() || !items.isEmpty() || !entities.isEmpty()) {
-                return new SceneOutcome(
-                        texts,
-                        items,
-                        tips,
-                        null,
-                        new SceneCapture.Result(
-                                scene.blocks(),
-                                items,
-                                entities,
-                                scene.texts(),
-                                scene.tips(),
-                                scene.bounds(),
-                                scene.level()),
-                        System.nanoTime() - startNs);
+                SceneCapture.Result glbScene = SceneCapture.Result.builder()
+                        .blocks(scene.blocks())
+                        .items(items)
+                        .entities(entities)
+                        .texts(scene.texts())
+                        .tips(scene.tips())
+                        .bounds(scene.bounds())
+                        .level(scene.level())
+                        .build();
+                Map<String, Object> extra = SceneExtras.extra(glbScene);
+                return new SceneJobs.SceneOutcome(texts, items, tips, extra.isEmpty() ? null : extra, glbScene);
             }
         }
-        return new SceneOutcome(texts, items, tips, null, null, System.nanoTime() - startNs);
+        return new SceneJobs.SceneOutcome(texts, items, tips, null, null);
     }
 
-    private void applySceneJob(SceneJob job, SceneOutcome outcome) {
-        stats.sceneNs += outcome.filterNs();
+    private void applySceneJob(SceneJobs.SceneJob job, SceneJobs.SceneOutcome outcome) {
         if (!outcome.texts().isEmpty()) {
             cardTexts.put(job.id(), outcome.texts());
         }
@@ -399,51 +437,6 @@ final class EmiCardShots implements AutoCloseable {
         }
     }
 
-    private void drainScenes() {
-        try {
-            for (SceneJob job : sceneJobs) {
-                SceneOutcome outcome = awaitScene(job);
-                if (outcome != null) {
-                    applySceneJob(job, outcome);
-                }
-            }
-        } finally {
-            sceneJobs.clear();
-            pendingScenes.clear();
-        }
-    }
-
-    private SceneOutcome awaitScene(SceneJob job) {
-        while (true) {
-            try {
-                return job.outcome().get(SCENE_AWAIT_SLICE_MS, TimeUnit.MILLISECONDS);
-            } catch (TimeoutException ignored) {
-                scope.cancellation().throwIfCancelled();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return null;
-            } catch (ExecutionException | CancellationException e) {
-                warnCap.warn(
-                        "card scene {} filter failed: {}",
-                        job.id(),
-                        String.valueOf(e.getCause() == null ? e : e.getCause()));
-                return null;
-            }
-        }
-    }
-
-    private static Map<String, Object> sceneExtra(SceneJob job) {
-        if (job == null) {
-            return null;
-        }
-        try {
-            SceneOutcome outcome = job.outcome().join();
-            return outcome == null ? null : outcome.extra();
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
     private CatPlan catPlan(String category) {
         CatPlan plan = catPlans.get(category);
         if (plan == null) {
@@ -459,474 +452,51 @@ final class EmiCardShots implements AutoCloseable {
     }
 
     private void sinkAccept(String id, String category, RecipeCardImage image) throws Exception {
-        long t = System.nanoTime();
-        try {
-            sink.accept(id, category, image);
-        } finally {
-            stats.sinkNs += System.nanoTime() - t;
-        }
-    }
-
-    private void enqueue(Map<CellSize, List<PendingCard>> queue, CellSize size, PendingCard card, boolean settle) {
-        List<PendingCard> batch =
-                queue == lastQueue && size.w() == lastW && size.h() == lastH ? lastBatch : batchFor(queue, size);
-        batch.add(card);
-        if (batch.size() >= (settle ? ASYNC_BATCH_CELLS : BATCH_CELLS)) {
-            long t = System.nanoTime();
-            flush(size, batch, settle);
-            stats.flushNs += System.nanoTime() - t;
-        }
-    }
-
-    private List<PendingCard> batchFor(Map<CellSize, List<PendingCard>> queue, CellSize size) {
-        List<PendingCard> batch = queue.computeIfAbsent(size, k -> new ArrayList<>());
-        lastQueue = queue;
-        lastW = size.w();
-        lastH = size.h();
-        lastBatch = batch;
-        return batch;
-    }
-
-    private void ensureFramebuffer(int pw, int ph) {
-        if (pw > renderer.width() || ph > renderer.height()) {
-            renderer.close();
-            fbW = Math.max(fbW, pw);
-            fbH = Math.max(fbH, ph);
-            renderer = new OffScreenRenderer(fbW, fbH);
-        }
-    }
-
-    private void flush(CellSize size, List<PendingCard> batch, boolean settle) {
-        if (batch.isEmpty()) {
-            return;
-        }
-        int offset = 0;
-        while (offset < batch.size()) {
-            int cols = Math.max(1, Math.min(GRID_EDGE / size.w(), batch.size() - offset));
-            int rows = Math.max(1, Math.min(GRID_EDGE / size.h(), (batch.size() - offset + cols - 1) / cols));
-            int count = Math.min(cols * rows, batch.size() - offset);
-            List<PendingCard> chunk = batch.subList(offset, offset + count);
-            ChunkCells cells = chunkCells(chunk);
-            if (settle) {
-                settleChunk(size, chunk, cells, cols, rows);
-            } else {
-                flushChunk(size, chunk, cells, cols, rows);
-            }
-            offset += count;
-        }
-        batch.clear();
-    }
-
-    private ChunkCells chunkCells(List<PendingCard> chunk) {
-        int guiW = 0;
-        int guiH = 0;
-        List<EmiRecipeGui.CardCell> cells = new ArrayList<>(chunk.size());
-        for (PendingCard card : chunk) {
-            Integer viewH = card.grid() != null ? card.grid().templateDisplayHeight() : null;
-            guiW = Math.max(guiW, card.displayW() + EmiRecipeGui.MARGIN * 2);
-            guiH = Math.max(guiH, (viewH != null ? viewH : card.displayH()) + EmiRecipeGui.MARGIN * 2);
-            cells.add(
-                    new EmiRecipeGui.CardCell(card.recipe(), card.widgets(), viewH, card.displayW(), card.displayH()));
-        }
-        return new ChunkCells(cells, guiW, guiH);
-    }
-
-    private void flushChunk(CellSize size, List<PendingCard> chunk, ChunkCells cells, int cols, int rows) {
-        CellGrid frame = renderCells(size, cells, cols, rows);
-        if (frame == null) {
-            reshootAll(chunk);
-            return;
-        }
-        for (int i = 0; i < chunk.size(); i++) {
-            if (!frame.ok()[i]) {
-                reshoot(chunk.get(i));
-            } else {
-                accept(chunk.get(i), frame, i, cols, size);
-            }
-        }
-    }
-
-    private void settleChunk(CellSize size, List<PendingCard> chunk, ChunkCells cells, int cols, int rows) {
-        long started = System.currentTimeMillis();
-        CellGrid last = renderCells(size, cells, cols, rows);
-        if (last == null) {
-            reshootAll(chunk);
-            return;
-        }
-        int n = chunk.size();
-        long now = System.currentTimeMillis();
-        int[] hash = new int[n];
-        int[] stable = new int[n];
-        double[] baseNonBackground = new double[n];
-        double[] nonBackground = new double[n];
-        boolean[] grew = new boolean[n];
-        int[][] regions = new int[n][];
-        boolean[] regionReady = new boolean[n];
-        long[] deadlines = new long[n];
-        boolean[] done = new boolean[n];
-        int open = n;
-        long chunkDeadline = now;
-        for (int i = 0; i < n; i++) {
-            if (!last.ok()[i]) {
-                reshoot(chunk.get(i));
-                done[i] = true;
-                open--;
-                continue;
-            }
-            PendingCard card = chunk.get(i);
-            hash[i] = cellHash(last, i, cols, size);
-            baseNonBackground[i] = cellNonBackground(last, i, cols, size);
-            nonBackground[i] = baseNonBackground[i];
-            SceneCapture.Result scene = last.scenes()[i];
-            regions[i] = sceneRegionPx(scene);
-            regionReady[i] = regions[i] == null;
-            boolean external = EmiCardRender.containsExternalWidget(card.widgets());
-            boolean sparse = baseNonBackground[i] < EmiCardPixels.MIN_NON_BACKGROUND;
-            boolean hasScene = scene != null && scene.hasScene();
-            boolean individual =
-                    card.category() != null && (EmiCardCats.flags(card.category()) & EmiCardCats.INDIVIDUAL) != 0;
-            long window = individual && external
-                    ? EmiRecipeGui.EXTERNAL_WINDOW_MS * 2
-                    : external && (sparse || hasScene)
-                            ? EmiRecipeGui.EXTERNAL_WINDOW_MS + (hasScene ? EmiRecipeGui.EXTERNAL_WINDOW_MS : 0)
-                            : EmiRecipeGui.STABLE_WINDOW_MS;
-            deadlines[i] = now + window;
-            chunkDeadline = Math.max(chunkDeadline, deadlines[i]);
-        }
-        while (open > 0 && System.currentTimeMillis() < chunkDeadline) {
-            try {
-                Thread.sleep(EmiRecipeGui.RETRY_SLEEP_MS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-            stats.waits++;
-            stats.settleRounds++;
-            CellGrid frame = renderCells(size, cells, cols, rows);
-            if (frame == null) {
-                break;
-            }
-            last = frame;
-            long tick = System.currentTimeMillis();
-            for (int i = 0; i < n; i++) {
-                if (done[i]) {
-                    continue;
-                }
-                PendingCard card = chunk.get(i);
-                String category = card.category();
-                if (!frame.ok()[i]) {
-                    reshoot(card);
-                    done[i] = true;
-                    open--;
-                    continue;
-                }
-                SceneCapture.Result scene = frame.scenes()[i];
-                if (regions[i] == null && scene != null && scene.bounds() != null) {
-                    regions[i] = sceneRegionPx(scene);
-                }
-                regionReady[i] = regions[i] == null
-                        || cellRegionFill(frame, i, cols, size, regions[i]) >= EmiCardPixels.MIN_NON_BACKGROUND;
-                boolean cardAsync = grew[i] || (category != null && EmiCardCats.async(category));
-                int h = cellHash(frame, i, cols, size);
-                if (h != hash[i]) {
-                    hash[i] = h;
-                    stable[i] = 0;
-                    nonBackground[i] = cellNonBackground(frame, i, cols, size);
-                    if (!grew[i] && nonBackground[i] > baseNonBackground[i] + EmiRecipeGui.NON_BACKGROUND_GROWTH) {
-                        grew[i] = true;
-                        cardAsync = true;
-                        if (category != null && EmiCardCats.markAsync(category)) {
-                            ExportLog.info(
-                                    "EMI card category {} classified async (content grew during probe)", category);
-                        }
-                    }
-                } else {
-                    boolean sceneReady = category == null
-                            || (EmiCardCats.flags(category) & EmiCardCats.INDIVIDUAL) == 0
-                            || (scene != null && scene.hasScene());
-                    stable[i] = nonBackground[i] >= EmiCardPixels.MIN_NON_BACKGROUND
-                                    && regionReady[i]
-                                    && sceneReady
-                                    && !EmiRecipeGui.progressPending(scene)
-                            ? stable[i] + 1
-                            : 0;
-                }
-                if (stable[i] >= EmiRecipeGui.STABLE_FRAMES) {
-                    finishCell(card, scene, cardAsync, frame, i, cols, size);
-                    done[i] = true;
-                    open--;
-                    continue;
-                }
-                int flags = category == null ? 0 : EmiCardCats.flags(category);
-                if ((flags & EmiCardCats.INDIVIDUAL) != 0) {
-                    reshoot(card);
-                    done[i] = true;
-                    open--;
-                } else if ((flags & (EmiCardCats.SYNC | EmiCardCats.ANIMATED)) != 0) {
-                    accept(card, frame, i, cols, size);
-                    done[i] = true;
-                    open--;
-                } else if (tick >= deadlines[i]) {
-                    timeoutCell(card, scene, cardAsync, regionReady[i]);
-                    classifyAsyncScene(card, scene, cardAsync);
-                    stats.animated++;
-                    accept(card, frame, i, cols, size);
-                    done[i] = true;
-                    open--;
-                }
-            }
-        }
-        for (int i = 0; i < n; i++) {
-            if (!done[i]) {
-                PendingCard card = chunk.get(i);
-                SceneCapture.Result scene = last.scenes()[i];
-                boolean cardAsync = grew[i] || (card.category() != null && EmiCardCats.async(card.category()));
-                timeoutCell(card, scene, cardAsync, regionReady[i]);
-                classifyAsyncScene(card, scene, cardAsync);
-                stats.animated++;
-                accept(card, last, i, cols, size);
-            }
-        }
-        stats.settleMs += System.currentTimeMillis() - started;
-    }
-
-    private void finishCell(
-            PendingCard card,
-            SceneCapture.Result scene,
-            boolean cardAsync,
-            CellGrid frame,
-            int index,
-            int cols,
-            CellSize size) {
-        String category = card.category();
-        boolean verify = false;
-        if (category != null && !cardAsync && !EmiCardCats.sync(category)) {
-            EmiCardCats.markSyncProbe(category);
-            verify = EmiCardCats.sync(category);
-        }
-        classifyAsyncScene(card, scene, cardAsync);
-        if (verify && verifyCellDrift(card, frame, index, cols, size, category)) {
-            reshoot(card);
-        } else {
-            accept(card, frame, index, cols, size);
-        }
-    }
-
-    private void timeoutCell(PendingCard card, SceneCapture.Result scene, boolean cardAsync, boolean regionReady) {
-        String category = card.category();
-        if (cardAsync || category == null) {
-            return;
-        }
-        if (!regionReady && scene != null && scene.hasScene()) {
-            if (EmiCardCats.markIndividual(category)) {
-                ExportLog.info(
-                        "EMI card category {} classified individual (scene region never materialized)", category);
-            }
-        } else if (EmiCardCats.markAnimated(category)) {
-            ExportLog.info("EMI card category {} classified animated (frames never stable)", category);
-        }
-    }
-
-    private void classifyAsyncScene(PendingCard card, SceneCapture.Result scene, boolean cardAsync) {
-        String category = card.category();
-        if (cardAsync
-                && category != null
-                && scene != null
-                && scene.hasScene()
-                && EmiCardCats.markIndividual(category)) {
-            ExportLog.info("EMI card category {} classified individual (materializing scene)", category);
-        }
-    }
-
-    private boolean verifyCellDrift(
-            PendingCard card, CellGrid frame, int index, int cols, CellSize size, String category) {
-        if (!EmiCardCats.markGridChecked(category)) {
-            return false;
-        }
-        try {
-            List<Widget> widgets = card.widgets();
-            if (EmiCardRender.containsExternalWidget(widgets)) {
-                synchronized (WidgetTreeLock.LOCK) {
-                    widgets = EmiCardRender.addWidgetsOnce(card.recipe());
-                }
-            } else if (widgets == null || widgets.isEmpty()) {
-                widgets = EmiCardRender.addWidgetsOnce(card.recipe());
-            }
-            Integer viewH = card.grid() != null ? card.grid().templateDisplayHeight() : null;
-            int guiW = card.displayW() + EmiRecipeGui.MARGIN * 2;
-            int guiH = (viewH != null ? viewH : card.displayH()) + EmiRecipeGui.MARGIN * 2;
-            AtomicReference<SceneCapture.Result> scene = new AtomicReference<>();
-            int[] solo = EmiCardRender.renderCard(
-                            canvas,
-                            renderer,
-                            card.recipe(),
-                            widgets,
-                            guiW,
-                            guiH,
-                            size.w(),
-                            size.h(),
-                            stats,
-                            scene,
-                            true,
-                            viewH)
-                    .argb();
-            int[] cell = ArgbImage.crop(
-                    frame.argb(),
-                    frame.stride(),
-                    (index % cols) * size.w(),
-                    (index / cols) * size.h(),
-                    size.w(),
-                    size.h());
-            if (Math.abs(EmiCardPixels.nonBackgroundFraction(solo) - EmiCardPixels.nonBackgroundFraction(cell))
-                    > EmiCardRender.GRID_DRIFT) {
-                if (EmiCardCats.markIndividual(category)) {
-                    ExportLog.info("EMI card category {} classified individual (grid capture differs)", category);
-                }
-                return true;
-            }
-        } catch (Throwable t) {
-            warnCap.warn("card grid verify {} failed: {}", card.id(), t.toString());
-        }
-        return false;
-    }
-
-    private CellGrid renderCells(CellSize size, ChunkCells cells, int cols, int rows) {
-        long startNs = System.nanoTime();
-        long gridNs = 0;
-        try {
-            int cellW = size.w();
-            int cellH = size.h();
-            int count = cells.cells().size();
-            ensureFramebuffer(cols * cellW, rows * cellH);
-            boolean[] ok = new boolean[count];
-            SceneCapture.Result[] cellScenes = new SceneCapture.Result[count];
-            CaptureMetrics captured;
-            try {
-                EmiRecipeGui.pumpQueues();
-                long gridStart = System.nanoTime();
-                try {
-                    captured = EmiCardRender.renderGrid(
-                            canvas,
-                            renderer,
-                            cells.cells(),
-                            cols,
-                            rows,
-                            cells.guiW(),
-                            cells.guiH(),
-                            cellW,
-                            cellH,
-                            ok,
-                            stats,
-                            cellScenes);
-                } finally {
-                    gridNs = System.nanoTime() - gridStart;
-                }
-            } catch (Throwable t) {
-                warnCap.warn("card grid render failed: {}", t.toString());
-                return null;
-            }
-            return new CellGrid(captured.argb(), cols * cellW, ok, cellScenes);
-        } finally {
-            stats.gridRenderNs += gridNs;
-            stats.gridOverheadNs += System.nanoTime() - startNs - gridNs;
-        }
-    }
-
-    private static int cellHash(CellGrid frame, int index, int cols, CellSize size) {
-        int[] argb = frame.argb();
-        int x0 = (index % cols) * size.w();
-        int y0 = (index / cols) * size.h();
-        int hash = 1;
-        for (int y = y0; y < y0 + size.h(); y++) {
-            int offset = y * frame.stride() + x0;
-            for (int x = 0; x < size.w(); x++) {
-                hash = 31 * hash + argb[offset + x];
-            }
-        }
-        return hash;
-    }
-
-    private static double cellNonBackground(CellGrid frame, int index, int cols, CellSize size) {
-        return EmiCardPixels.sampledNonBackground(
-                frame.argb(), frame.stride(), (index % cols) * size.w(), (index / cols) * size.h(), size.w(), size.h());
-    }
-
-    private static double cellRegionFill(CellGrid frame, int index, int cols, CellSize size, int[] rectPx) {
-        int x0 = Math.max(0, rectPx[0]);
-        int y0 = Math.max(0, rectPx[1]);
-        int x1 = Math.min(size.w(), rectPx[0] + rectPx[2]);
-        int y1 = Math.min(size.h(), rectPx[1] + rectPx[3]);
-        if (x1 <= x0 || y1 <= y0) {
-            return 1.0;
-        }
-        return EmiCardPixels.sampledNonBackground(
-                frame.argb(),
-                frame.stride(),
-                (index % cols) * size.w() + x0,
-                (index / cols) * size.h() + y0,
-                x1 - x0,
-                y1 - y0);
-    }
-
-    private static int[] sceneRegionPx(SceneCapture.Result scene) {
-        SceneCapture.Rect bounds = scene == null ? null : scene.bounds();
-        if (bounds == null) {
-            return null;
-        }
-        int scale = EmiRecipeGui.guiScale();
-        return new int[] {bounds.x() * scale, bounds.y() * scale, bounds.w() * scale, bounds.h() * scale};
+        sink.accept(id, category, image);
     }
 
     private void accept(PendingCard card, CellGrid frame, int index, int cols, CellSize size) {
-        long t = System.nanoTime();
-        try {
-            if (card.grid() == null) {
-                queueScene(card.id(), card.category(), frame.scenes()[index], card.dumpWidgets());
-            }
-            int x = (index % cols) * size.w();
-            int y = (index / cols) * size.h();
-            List<team.terrafirmagreg.exporter.data.recipe.capture.CardWidget> widgets = card.dumpWidgets();
-            SceneJob sceneJob = pendingScenes.get(card.id());
-            int scale = EmiRecipeGui.guiScale();
-            RecipeCardImage image = new RecipeCardImage(frame.argb(), size.w(), size.h(), raw -> {
-                int[] pixels = ArgbImage.crop(raw.argb(), frame.stride(), x, y, size.w(), size.h());
-                CardScrub.stripOverflow(widgets, pixels, size.w(), size.h(), scale);
-                EntityBakedCheck.verify(sceneExtra(sceneJob), pixels, size.w(), size.h(), scale);
-                return new RecipeCardImage(pixels, size.w(), size.h());
-            });
-            try {
-                sinkAccept(card.id(), card.category(), image);
-                cardsQueued++;
-            } catch (Throwable failed) {
-                warnCap.warn("card grid cell {} submit failed: {}", card.id(), failed.toString());
-                reshoot(card);
-            }
-        } finally {
-            stats.acceptNs += System.nanoTime() - t;
+        collectPaintEvidence(card.id(), frame.scenes()[index]);
+        if (card.grid() == null) {
+            queueScene(card.id(), card.category(), frame.scenes()[index], card.zoneWidgets());
         }
-    }
-
-    private void reshootAll(List<PendingCard> cards) {
-        for (PendingCard card : cards) {
+        int x = (index % cols) * size.w();
+        int y = (index / cols) * size.h();
+        List<team.terrafirmagreg.exporter.data.recipe.capture.CardWidget> widgets = card.dumpWidgets();
+        SceneJobs.SceneJob sceneJob = sceneJobs.pending(card.id());
+        int scale = EmiRecipeGui.guiScale();
+        try {
+            int[] pixels = ArgbImage.crop(frame.argb(), frame.stride(), x, y, size.w(), size.h());
+            RecipeCardImage image = new RecipeCardImage(pixels, size.w(), size.h(), raw -> {
+                CardScrub.stripOverflow(widgets, raw.argb(), raw.width(), raw.height(), scale);
+                EntityBakedCheck.verify(SceneJobs.extraOf(sceneJob), raw.argb(), raw.width(), raw.height(), scale);
+                return raw;
+            });
+            sinkAccept(card.id(), card.category(), image);
+            cardsQueued++;
+        } catch (Throwable failed) {
+            warnCap.warn("card grid cell {} submit failed: {}", card.id(), failed.toString());
             reshoot(card);
         }
     }
 
     private void reshoot(PendingCard card) {
-        long t = System.nanoTime();
         stats.reshoots++;
         try {
-            ensureFramebuffer(card.pixelW(), card.pixelH());
+            settler.ensureFramebuffer(card.pixelW(), card.pixelH());
             EmiRecipeGui.CardCapture captured = EmiRecipeGui.capture(
                     canvas,
-                    renderer,
+                    settler.renderer(),
                     card.recipe(),
                     card.widgets(),
+                    card.zoneWidgets(),
+                    card.concatFrom(),
                     stats,
                     card.grid() != null ? card.grid().templateDisplayHeight() : null,
                     expectsScene(card.category()));
+            collectPaintEvidence(card.id(), captured.scene());
             if (card.grid() == null) {
-                queueScene(card.id(), card.category(), captured.scene(), card.dumpWidgets());
+                queueScene(card.id(), card.category(), captured.scene(), card.zoneWidgets());
             }
             sinkAccept(card.id(), card.category(), deferred(captured.image(), card.dumpWidgets(), card.id()));
             cardsQueued++;
@@ -934,8 +504,6 @@ final class EmiCardShots implements AutoCloseable {
             imageFailures++;
             failedCards.add(card.id());
             warnCap.warn("card reshoot {} failed: {}", card.id(), failed.toString());
-        } finally {
-            stats.reshootNs += System.nanoTime() - t;
         }
     }
 
@@ -943,11 +511,11 @@ final class EmiCardShots implements AutoCloseable {
             RecipeCardImage image,
             List<team.terrafirmagreg.exporter.data.recipe.capture.CardWidget> dumpWidgets,
             String recipeId) {
-        SceneJob sceneJob = pendingScenes.get(recipeId);
+        SceneJobs.SceneJob sceneJob = sceneJobs.pending(recipeId);
         int scale = EmiRecipeGui.guiScale();
         return image.withPrep(raw -> {
             CardScrub.stripOverflow(dumpWidgets, raw.argb(), raw.width(), raw.height(), scale);
-            EntityBakedCheck.verify(sceneExtra(sceneJob), raw.argb(), raw.width(), raw.height(), scale);
+            EntityBakedCheck.verify(SceneJobs.extraOf(sceneJob), raw.argb(), raw.width(), raw.height(), scale);
             return raw;
         });
     }
@@ -955,17 +523,19 @@ final class EmiCardShots implements AutoCloseable {
     @Override
     public void close() {
         try {
-            for (Map.Entry<CellSize, List<PendingCard>> entry : new ArrayList<>(deferredAsync.entrySet())) {
-                flush(entry.getKey(), entry.getValue(), true);
+            for (Map.Entry<CellSize, List<PendingCard>> entry :
+                    new ArrayList<>(settler.deferredAsync().entrySet())) {
+                settler.flush(entry.getKey(), entry.getValue(), true);
             }
-            for (Map.Entry<CellSize, List<PendingCard>> entry : new ArrayList<>(pendingBatch.entrySet())) {
-                flush(entry.getKey(), entry.getValue(), false);
+            for (Map.Entry<CellSize, List<PendingCard>> entry :
+                    new ArrayList<>(settler.pendingBatch().entrySet())) {
+                settler.flush(entry.getKey(), entry.getValue(), false);
             }
         } catch (Throwable t) {
             warnCap.warn("card batch flush failed: {}", t.toString());
         }
         try {
-            drainScenes();
+            sceneJobs.drain(this::applySceneJob);
         } catch (Throwable t) {
             warnCap.warn("card scene drain failed: {}", t.toString());
         }
@@ -975,17 +545,17 @@ final class EmiCardShots implements AutoCloseable {
             warnCap.warn("scene glb export failed: {}", t.toString());
         }
         try {
-            new CategoryIconCapture(renderer, layout, scope, categoryIcons, warnCap).run();
+            new CategoryIconCapture(settler.renderer(), layout, scope, categoryIcons, warnCap).run();
         } catch (Throwable t) {
             warnCap.warn("category icon capture failed: {}", t.toString());
         } finally {
-            deferredAsync.clear();
-            pendingBatch.clear();
+            settler.deferredAsync().clear();
+            settler.pendingBatch().clear();
             EmiConfig.maximumRecipeScreenHeight = savedMaxRecipeScreenHeight;
             EmiViewportHeight.floor(0);
         }
         warnCap.done();
-        renderer.close();
+        settler.closeRenderer();
     }
 
     private static OffScreenRenderer windowSizedRenderer(Window window) {

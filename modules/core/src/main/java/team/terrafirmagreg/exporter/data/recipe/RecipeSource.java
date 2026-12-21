@@ -42,4 +42,15 @@ public interface RecipeSource extends CaptureSource {
             throws IOException {
         return capture(scope, filter, cards, options);
     }
+
+    default RecipeSnapshot capture(
+            RunScope scope,
+            ModIdFilter filter,
+            RecipeCardSink cards,
+            ComponentOptions options,
+            DumpLayout layout,
+            team.terrafirmagreg.exporter.data.recipe.capture.RecipeLayoutPass.EntrySink entries)
+            throws IOException {
+        return capture(scope, filter, cards, options, layout);
+    }
 }

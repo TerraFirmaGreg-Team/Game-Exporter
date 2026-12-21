@@ -15,10 +15,6 @@ public final class ArtifactCatalog {
         return byAddress.values();
     }
 
-    public Map<String, ArtifactDescriptor> byAddress() {
-        return byAddress;
-    }
-
     public Map<String, ArtifactDescriptor> byPath() {
         return byPath;
     }

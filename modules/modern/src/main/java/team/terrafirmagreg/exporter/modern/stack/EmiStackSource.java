@@ -118,7 +118,9 @@ public final class EmiStackSource implements StackSource {
             String stackLang = itemStack.getItem().getDescriptionId(itemStack);
             List<DumpText> tooltip = itemTooltip(client, itemStack);
             Map<String, List<DumpText>> mods = tooltipMods(client, itemStack, tooltip);
-            return ItemStackEntry.of(id, itemId, tooltip, mods, Objects.equals(itemLang, stackLang) ? null : stackLang);
+            String hoverKey = hoverKey(itemStack);
+            return ItemStackEntry.of(
+                    id, itemId, tooltip, mods, Objects.equals(itemLang, stackLang) ? null : stackLang, hoverKey);
         }
         ResourceLocation loc = emi.getId();
         if (loc == null) {
@@ -127,6 +129,14 @@ public final class EmiStackSource implements StackSource {
         String fluidId = loc.toString();
         String id = StackId.format(fluidId, nbt(emi));
         return FluidStackEntry.of(id, fluidId, fluidTooltip(emi), fluidName(emi), null);
+    }
+
+    private static String hoverKey(ItemStack stack) {
+        try {
+            return DumpTexts.bareTranslatableKey(stack.getHoverName());
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static DumpText fluidName(EmiStack emi) {
@@ -213,30 +223,5 @@ public final class EmiStackSource implements StackSource {
             DumpText text = DumpTexts.of(stack.getItem().getName(stack));
             return text == null ? List.of() : List.of(text);
         }
-    }
-
-    private static List<DumpText> textTooltip(EmiStack emi) {
-        List<DumpText> out = new ArrayList<>();
-        try {
-            for (Object line : emi.getTooltipText()) {
-                if (line instanceof Component component) {
-                    DumpText text = DumpTexts.ofStyled(component);
-                    if (text != null) {
-                        out.add(text);
-                    }
-                } else if (line != null) {
-                    String raw = line.toString();
-                    if (!raw.isBlank()) {
-                        out.add(DumpText.text(raw));
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-            DumpText text = DumpTexts.of(emi.getName());
-            if (text != null) {
-                out.add(text);
-            }
-        }
-        return out;
     }
 }

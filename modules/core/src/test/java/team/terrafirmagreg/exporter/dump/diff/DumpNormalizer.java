@@ -19,9 +19,9 @@ public final class DumpNormalizer {
     private static final Pattern EMI_ID = Pattern.compile("emi:[a-z0-9_./-]+/\\d+");
     private static final Pattern UUID =
             Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
-    private static final Pattern RECIPE_BUCKET =
-            Pattern.compile("data/[^/]+/recipes/.+\\.json|registry/recipes\\.json");
-    private static final String TABS_DOC = "registry/tabs.json";
+    private static final Pattern RECIPE_BUCKET = Pattern.compile(
+            "data/[^/]+/recipes/.+\\.json|data/[^/]+/index/recipes/.+\\.ndjson|registry/recipes\\.ndjson");
+    private static final String TABS_DOC = "registry/tabs.ndjson";
     private static final Set<String> VOLATILE_TAB_ICONS = loadVolatileTabIcons();
 
     private static Set<String> loadVolatileTabIcons() {

@@ -47,11 +47,6 @@ public class QuestKeys {
         return colon >= 0 ? raw.trim().substring(0, colon) : "ftbquests";
     }
 
-    public static String shapeTexture(String rawShape, String layer) {
-        return shapeNamespace(rawShape) + ":textures/shapes/" + rawShape.substring(rawShape.lastIndexOf(':') + 1) + "/"
-                + layer + ".png";
-    }
-
     public static boolean isVendorCheckIcon(String raw) {
         if (raw == null) {
             return false;

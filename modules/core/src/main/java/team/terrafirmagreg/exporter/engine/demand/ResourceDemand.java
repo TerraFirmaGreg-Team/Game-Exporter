@@ -4,34 +4,15 @@ import java.util.Map;
 import java.util.Set;
 import team.terrafirmagreg.exporter.contract.dto.tag.TagEntry;
 
-public final class ResourceDemand {
-    private final Set<String> itemIds;
-    private final Set<String> blockIds;
-    private final Set<String> fluidIds;
-    private final Set<String> textureIds;
-    private final Set<String> entityIds;
-    private final Set<String> entityRefs;
-    private final Set<String> modelIds;
-    private final Map<String, String> textureAliases;
-
-    ResourceDemand(
-            Set<String> itemIds,
-            Set<String> blockIds,
-            Set<String> fluidIds,
-            Set<String> textureIds,
-            Set<String> entityIds,
-            Set<String> entityRefs,
-            Set<String> modelIds,
-            Map<String, String> textureAliases) {
-        this.itemIds = itemIds;
-        this.blockIds = blockIds;
-        this.fluidIds = fluidIds;
-        this.textureIds = textureIds;
-        this.entityIds = entityIds;
-        this.entityRefs = entityRefs;
-        this.modelIds = modelIds;
-        this.textureAliases = textureAliases;
-    }
+public record ResourceDemand(
+        Set<String> itemIds,
+        Set<String> blockIds,
+        Set<String> fluidIds,
+        Set<String> textureIds,
+        Set<String> entityIds,
+        Set<String> entityRefs,
+        Set<String> modelIds,
+        Map<String, String> textureAliases) {
 
     public static ResourceDemand empty() {
         return new ResourceDemand(Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Map.of());
@@ -39,38 +20,6 @@ public final class ResourceDemand {
 
     public static Builder builder() {
         return new Builder();
-    }
-
-    public Set<String> itemIds() {
-        return itemIds;
-    }
-
-    public Set<String> blockIds() {
-        return blockIds;
-    }
-
-    public Set<String> fluidIds() {
-        return fluidIds;
-    }
-
-    public Set<String> textureIds() {
-        return textureIds;
-    }
-
-    public Set<String> entityIds() {
-        return entityIds;
-    }
-
-    public Set<String> entityRefs() {
-        return entityRefs;
-    }
-
-    public Set<String> modelIds() {
-        return modelIds;
-    }
-
-    public Map<String, String> textureAliases() {
-        return textureAliases;
     }
 
     public boolean isEmpty() {

@@ -6,6 +6,8 @@ import dev.emi.emi.api.recipe.EmiRecipeManager;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -19,6 +21,7 @@ import team.terrafirmagreg.exporter.engine.run.RunScope;
 import team.terrafirmagreg.exporter.modern.texture.OffScreenRenderer;
 import team.terrafirmagreg.exporter.util.ExportLog;
 
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 final class CategoryIconCapture {
     private static final int ICON_GUI = 16;
     private static final int ICON_PX = 32;
@@ -28,19 +31,6 @@ final class CategoryIconCapture {
     private final RunScope scope;
     private final Map<String, String> categoryIcons;
     private final ExportLog.WarnCap warnCap;
-
-    CategoryIconCapture(
-            OffScreenRenderer renderer,
-            DumpLayout layout,
-            RunScope scope,
-            Map<String, String> categoryIcons,
-            ExportLog.WarnCap warnCap) {
-        this.renderer = renderer;
-        this.layout = layout;
-        this.scope = scope;
-        this.categoryIcons = categoryIcons;
-        this.warnCap = warnCap;
-    }
 
     void run() {
         EmiRecipeManager manager = EmiApi.getRecipeManager();

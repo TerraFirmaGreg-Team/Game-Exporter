@@ -13,6 +13,8 @@ dependencies {
     compileOnly libs.aci
     compileOnly libs.tmrv
     compileOnly libs.mixin
+    compileOnly libs.lombok
+    annotationProcessor libs.lombok
     annotationProcessor "org.spongepowered:mixin:${libs.versions.mixin.get()}:processor"
 }
 

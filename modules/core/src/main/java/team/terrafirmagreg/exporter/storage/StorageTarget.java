@@ -28,6 +28,8 @@ public interface StorageTarget {
 
     void delete(String key) throws IOException;
 
+    default void pruneEmptyContainers(String prefix) throws IOException {}
+
     default Map<String, Long> requestCounts() {
         return Map.of();
     }

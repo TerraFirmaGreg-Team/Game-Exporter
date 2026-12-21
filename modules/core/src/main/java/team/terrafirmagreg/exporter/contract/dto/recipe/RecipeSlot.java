@@ -16,7 +16,8 @@ public record RecipeSlot(
         @JsonInclude(JsonInclude.Include.NON_NULL) Integer y,
         @JsonInclude(JsonInclude.Include.NON_NULL) Integer w,
         @JsonInclude(JsonInclude.Include.NON_NULL) Integer h,
-        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<TaggedReference> alternatives) {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<TaggedReference> alternatives,
+        @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable String paint) {
     public RecipeSlot {
         type = type == null || type.isBlank() ? "input" : type;
         if (ref == null) {
@@ -27,7 +28,7 @@ public record RecipeSlot(
     }
 
     public RecipeSlot(String type, TaggedReference ref, Integer amount, Float chance) {
-        this(type, ref, amount, chance, null, null, null, null, null);
+        this(type, ref, amount, chance, null, null, null, null, null, null);
     }
 
     public RecipeSlot(String type, TaggedReference ref, Integer amount) {
@@ -43,11 +44,15 @@ public record RecipeSlot(
     }
 
     public RecipeSlot withPosition(int x, int y, int w, int h) {
-        return new RecipeSlot(type, ref, amount, chance, x, y, w, h, alternatives);
+        return new RecipeSlot(type, ref, amount, chance, x, y, w, h, alternatives, paint);
     }
 
     public RecipeSlot withAlternatives(List<TaggedReference> alternatives) {
-        return new RecipeSlot(type, ref, amount, chance, x, y, w, h, alternatives);
+        return new RecipeSlot(type, ref, amount, chance, x, y, w, h, alternatives, paint);
+    }
+
+    public RecipeSlot withPaint(String paint) {
+        return new RecipeSlot(type, ref, amount, chance, x, y, w, h, alternatives, paint);
     }
 
     private static TaggedReference reference(EntryKind kind, String raw) {

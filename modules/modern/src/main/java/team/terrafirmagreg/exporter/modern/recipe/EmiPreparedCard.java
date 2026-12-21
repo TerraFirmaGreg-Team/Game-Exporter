@@ -6,10 +6,10 @@ import dev.emi.emi.api.stack.EmiStack;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.resources.ResourceLocation;
+import team.terrafirmagreg.exporter.contract.text.ConcatRecovery;
 import team.terrafirmagreg.exporter.engine.spec.options.ModIdFilter;
 import team.terrafirmagreg.exporter.engine.spec.options.RecipesComponentConfig;
 import team.terrafirmagreg.exporter.modern.EmiKeys;
-import team.terrafirmagreg.exporter.modern.text.DumpTexts;
 
 record EmiPreparedCard(
         int index,
@@ -21,7 +21,8 @@ record EmiPreparedCard(
         int displayW,
         int displayH,
         Skip skip,
-        Throwable failure) {
+        Throwable failure,
+        long concatFrom) {
 
     enum Skip {
         NONE,
@@ -32,16 +33,16 @@ record EmiPreparedCard(
 
     static EmiPreparedCard prepare(
             EmiRecipe recipe, int index, ModIdFilter filter, Set<String> visible, RecipesComponentConfig options) {
+        long concatFrom = ConcatRecovery.mark();
         String category = "";
         String id = null;
         try {
-            DumpTexts.clearSources();
             category = categoryId(recipe.getCategory());
             ResourceLocation recipeId = recipe.getId();
             id = recipeId == null ? null : unwrapRecipeId(recipeId.toString());
             boolean synthesized = false;
             if (id == null || id.isBlank()) {
-                id = EmiKeys.syntheticRecipeId(category, index);
+                id = EmiKeys.syntheticRecipeId(category, EmiRecipeFingerprint.of(recipe));
                 synthesized = true;
             }
             String filterId = recipeId == null && !category.isBlank() ? category : id;
@@ -52,7 +53,7 @@ record EmiPreparedCard(
                 return skipped(index, recipe, id, category, synthesized, Skip.VISIBLE);
             }
             EmiWidgetCapture.Result widgets = options.widgets()
-                    ? EmiWidgetCapture.capture(recipe)
+                    ? EmiWidgetCapture.capture(recipe, concatFrom)
                     : new EmiWidgetCapture.Result(List.of(), List.of());
             return new EmiPreparedCard(
                     index,
@@ -64,7 +65,8 @@ record EmiPreparedCard(
                     Math.max(1, recipe.getDisplayWidth()),
                     Math.max(1, recipe.getDisplayHeight()),
                     Skip.NONE,
-                    null);
+                    null,
+                    concatFrom);
         } catch (Throwable t) {
             return failed(index, recipe, category, id, t);
         }
@@ -72,7 +74,8 @@ record EmiPreparedCard(
 
     static EmiPreparedCard skipped(
             int index, EmiRecipe recipe, String id, String category, boolean synthesized, Skip skip) {
-        return new EmiPreparedCard(index, recipe, id, category, synthesized, null, 1, 1, skip, null);
+        return new EmiPreparedCard(
+                index, recipe, id, category, synthesized, null, 1, 1, skip, null, ConcatRecovery.mark());
     }
 
     static EmiPreparedCard failed(int index, EmiRecipe recipe, String category, String id, Throwable failure) {
@@ -86,7 +89,8 @@ record EmiPreparedCard(
                 1,
                 1,
                 Skip.FAILED,
-                failure);
+                failure,
+                ConcatRecovery.mark());
     }
 
     private static final String WRAPPER_NS = "toomanyrecipeviewers";

@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import team.terrafirmagreg.exporter.assets.lang.LangChannels;
 import team.terrafirmagreg.exporter.contract.dto.group.StackGroup;
 import team.terrafirmagreg.exporter.contract.dto.recipe.*;
 import team.terrafirmagreg.exporter.contract.dto.tab.TabEntry;
@@ -96,76 +95,51 @@ class CatalogDumpTest {
                 strings(catalog.get("groups").get(1).get("members")));
         String neutral = Files.readString(root.resolve("registry/catalog.json"));
         assertFalse(neutral.contains("Do not embed"));
-        assertFalse(neutral.contains("Not neutral"));
-        assertFalse(neutral.contains("category.craft"));
-        assertFalse(neutral.contains("tab.b"));
+        assertTrue(neutral.contains("Not neutral"));
+        assertTrue(neutral.contains("category.craft"));
+        assertTrue(neutral.contains("tab.b"));
         assertFalse(catalog.get("tabs").get(1).has("items"));
         assertTrue(items.get("test:z").has("display"));
     }
 
     @Test
-    void resolvesOnlyChromeLabelsWithLocaleOverridesAndEnglishFallback() throws Exception {
-        ExecutionOutputs outputs = new ExecutionOutputs();
-        outputs.contribute(LangChannels.MOD_KEYS, Map.of("test", "mod.test", "extra", "mod.extra"));
-        outputs.contribute(
-                LangChannels.LANGS,
-                Map.of(
-                        "en_us",
-                                Map.of(
-                                        "mod.test",
-                                        "Test",
-                                        "mod.extra",
-                                        "Extra",
-                                        "tab.title",
-                                        "Tools",
-                                        "category.title",
-                                        "Craft",
-                                        "group.title",
-                                        "Group %s",
-                                        "unrelated",
-                                        "Never included"),
-                        "fr_fr", Map.of("tab.title", "Outils", "group.title", "Groupe %s"),
-                        "ru_ru", Map.of("category.title", "Создание", "mod.test", "Тест")));
+    void rowsCarryDisplayKeysAndGroupNames() throws Exception {
         DumpText groupName = new DumpText("group.title", null, null, List.of(DumpText.text("A")), null);
         CatalogDump.write(
                 new DumpLayout(root),
-                outputs,
+                new ExecutionOutputs(),
                 Map.of("items", (ObjectNode) DumpJson.readTree("{\"bare:item\":{}}")),
                 List.of(tab("test:tab", 0, "tab.title", List.of()), tab("test:absent", 1, null, List.of())),
                 List.of(category("test:craft", 0, "category.title"), category("test:missing", 1, "missing.key")),
                 Map.of("item", List.of(StackGroup.of("test:group", groupName, List.of()))));
-        JsonNode fr = read("lang/fr_fr.catalog.json");
-        assertEquals("Outils", fr.get("names").get("test:tab").asString());
-        assertEquals("Craft", fr.get("names").get("test:craft").asString());
-        assertEquals("test:absent", fr.get("names").get("test:absent").asString());
-        assertEquals("missing.key", fr.get("names").get("test:missing").asString());
-        assertEquals("Groupe A", fr.get("groups").get("test:group").asString());
-        assertEquals("Test", fr.get("mods").get("test").asString());
-        assertEquals("bare", fr.get("mods").get("bare").asString());
-        assertEquals("Extra", fr.get("mods").get("extra").asString());
-        JsonNode ru = read("lang/ru_ru.catalog.json");
-        assertEquals("Tools", ru.get("names").get("test:tab").asString());
-        assertEquals("Создание", ru.get("names").get("test:craft").asString());
-        assertEquals("Group A", ru.get("groups").get("test:group").asString());
-        assertEquals("Тест", ru.get("mods").get("test").asString());
-        assertFalse(fr.toString().contains("unrelated"));
-        assertFalse(fr.toString().contains("Never included"));
-        assertFalse(fr.get("names").has("bare:item"));
+        JsonNode catalog = read("registry/catalog.json");
+        assertEquals(
+                "tab.title",
+                catalog.get("tabs").get(0).get("display").get("name").asString());
+        assertTrue(catalog.get("tabs").get(1).get("display") == null
+                || catalog.get("tabs").get(1).get("display").isNull());
+        assertEquals(
+                "category.title",
+                catalog.get("categories").get(0).get("display").get("name").asString());
+        assertEquals(
+                "missing.key",
+                catalog.get("categories").get(1).get("display").get("name").asString());
+        assertEquals(
+                "group.title",
+                catalog.get("groups").get(0).get("name").get("translate").asString());
+        assertFalse(Files.exists(root.resolve("lang/en_us.catalog.json")));
+        assertFalse(Files.exists(root.resolve("lang/fr_fr.catalog.json")));
     }
 
     @Test
-    void alwaysWritesEmptyRequiredCollectionsAndEnglishLabels() throws Exception {
+    void alwaysWritesEmptyRequiredCollections() throws Exception {
         CatalogDump.write(new DumpLayout(root), new ExecutionOutputs(), Map.of(), List.of(), List.of(), Map.of());
         JsonNode catalog = read("registry/catalog.json");
         for (String key : List.of("items", "fluids", "usedIds", "tabs", "tabItems", "categories", "groups")) {
             assertNotNull(catalog.get(key), key);
             assertTrue(catalog.get(key).isEmpty(), key);
         }
-        JsonNode labels = read("lang/en_us.catalog.json");
-        for (String key : List.of("mods", "names", "groups")) {
-            assertNotNull(labels.get(key));
-            assertTrue(labels.get(key).isEmpty());
-        }
+        assertFalse(Files.exists(root.resolve("lang/en_us.catalog.json")));
     }
 
     private static TabEntry tab(String id, int order, String name, List<String> items) {

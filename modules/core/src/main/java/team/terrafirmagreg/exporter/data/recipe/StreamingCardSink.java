@@ -182,10 +182,12 @@ final class StreamingCardSink implements RecipeCardSink {
                 failedCards.add(outcome.id());
             }
         }
-        imageSrcs = Map.copyOf(srcs);
+        synchronized (dedupLock) {
+            imageSrcs = Map.copyOf(srcs);
+        }
         for (Path orphan : orphans) {
             try {
-                layout.discard(RecipeComponent.recipeImageArtifact("", layout.relative(orphan)));
+                layout.discard(RecipeComponent.recipeImageArtifact(layout.relative(orphan)));
             } catch (IOException e) {
                 warnCap.warn("card shared-file cleanup {} failed: {}", orphan.getFileName(), e.toString());
             }
@@ -194,6 +196,7 @@ final class StreamingCardSink implements RecipeCardSink {
             resolveFinished = true;
             resolveLock.notifyAll();
         }
+        cards.done();
         warnCap.done();
     }
 
@@ -226,27 +229,35 @@ final class StreamingCardSink implements RecipeCardSink {
     private void decideAndWrite(Prepared card, boolean dedup) throws IOException {
         if (!dedup || card.contentKey() == null) {
             write(ownFile(card), card);
+            synchronized (dedupLock) {
+                srcs.put(card.id(), ownSrc(card));
+            }
             return;
         }
         Path file = null;
+        String src = null;
+        Claim firstClaim = null;
         synchronized (dedupLock) {
             Claim claim = claims.get(card.contentKey());
             if (claim == null) {
                 Path own = ownFile(card);
-                claims.put(card.contentKey(), new Claim(card.id(), own));
+                firstClaim = new Claim(card.id(), own);
+                claims.put(card.contentKey(), firstClaim);
                 file = own;
+                src = ownSrc(card);
             } else if (claim.src == null) {
                 try {
-                    String src = sharedSrc(card.category(), card.contentKey());
-                    Path sharedFile = layout.textureFromId(src);
-                    claim.src = src;
-                    srcs.put(claim.firstId, src);
-                    srcs.put(card.id(), src);
+                    String shared = sharedSrc(card.category(), card.contentKey());
+                    Path sharedFile = layout.textureFromId(shared);
+                    claim.src = shared;
+                    srcs.put(claim.firstId, shared);
+                    srcs.put(card.id(), shared);
                     orphans.add(claim.ownFile);
                     file = sharedFile;
                 } catch (IllegalArgumentException e) {
                     warnCap.warn("card category {} rejected: {}", card.category(), e.toString());
                     file = ownFile(card);
+                    src = ownSrc(card);
                 }
             } else {
                 srcs.put(card.id(), claim.src);
@@ -254,18 +265,30 @@ final class StreamingCardSink implements RecipeCardSink {
         }
         if (file != null) {
             write(file, card);
+            if (src != null) {
+                synchronized (dedupLock) {
+                    if (firstClaim == null || firstClaim.src == null) {
+                        srcs.put(card.id(), src);
+                    }
+                }
+            }
         }
     }
 
     private void write(Path file, Prepared card) throws IOException {
         layout.write(
-                RecipeComponent.recipeImageArtifact("", layout.relative(file)),
+                RecipeComponent.recipeImageArtifact(layout.relative(file)),
                 DumpImage.encode(ArgbImage.fromArgb(card.argb(), card.width(), card.height()), DumpImage.Mode.CARD));
         queued.incrementAndGet();
     }
 
     private Path ownFile(Prepared card) {
         return layout.recipeImage(card.parsed().namespace(), card.parsed().path());
+    }
+
+    private static String ownSrc(Prepared card) {
+        return DumpLayout.recipeImageSrc(
+                card.parsed().namespace(), card.parsed().path());
     }
 
     private static String sharedSrc(String category, String contentKey) {

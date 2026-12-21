@@ -11,14 +11,14 @@ public record EncodingPolicy(DocumentCodec tableCodec, Map<String, DocumentCodec
         overrides.forEach((path, codec) -> {
             requireLogicalPath(path);
             requireTableCodec(codec);
-            if (DocumentCodec.sourceFor(path) == DocumentCodec.BINARY) {
-                throw new IllegalArgumentException("Cannot override binary artifact: " + path);
+            if (DocumentCodec.sourceFor(path) != DocumentCodec.NDJSON) {
+                throw new IllegalArgumentException("Codec overrides apply only to NDJSON table artifacts: " + path);
             }
         });
     }
 
     public static EncodingPolicy defaults() {
-        return new EncodingPolicy(DocumentCodec.JSON, Map.of(), Compression.GZIP);
+        return new EncodingPolicy(DocumentCodec.NDJSON, Map.of(), Compression.GZIP);
     }
 
     public DocumentCodec codecFor(String logicalPath) {
@@ -46,8 +46,8 @@ public record EncodingPolicy(DocumentCodec tableCodec, Map<String, DocumentCodec
     }
 
     private static void requireTableCodec(DocumentCodec codec) {
-        if (codec != DocumentCodec.JSON && codec != DocumentCodec.NDJSON) {
-            throw new IllegalArgumentException("Table codec must be json|ndjson: " + codec);
+        if (codec != DocumentCodec.NDJSON) {
+            throw new IllegalArgumentException("Table codec must be ndjson: " + codec);
         }
     }
 }

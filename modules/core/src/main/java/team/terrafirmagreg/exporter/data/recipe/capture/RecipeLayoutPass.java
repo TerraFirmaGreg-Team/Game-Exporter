@@ -3,6 +3,7 @@ package team.terrafirmagreg.exporter.data.recipe.capture;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import java.io.IOException;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,11 +21,24 @@ import team.terrafirmagreg.exporter.dump.DumpLayout;
 @UtilityClass
 public class RecipeLayoutPass {
 
+    @FunctionalInterface
+    public interface EntrySink {
+        void accept(String scopedKey, RecipeEntry entry, RecipeCategoryLayout layout) throws IOException;
+    }
+
     public static Result run(List<Capture> captures) {
         return run(captures, Map.of());
     }
 
     public static Result run(List<Capture> captures, Map<String, String> imageSrcs) {
+        try {
+            return run(captures, imageSrcs, null);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    public static Result run(List<Capture> captures, Map<String, String> imageSrcs, EntrySink sink) throws IOException {
         Map<String, RecipeEntry> recipes = new Object2ObjectLinkedOpenHashMap<>();
         Map<String, List<RecipeLayoutSlot>> slotsByCategory = new Object2ObjectLinkedOpenHashMap<>();
         Map<String, String> fingerprintByCategory = new Object2ObjectLinkedOpenHashMap<>();
@@ -92,24 +106,28 @@ public class RecipeLayoutPass {
                 if (image == null) {
                     try {
                         ResourceId parsed = ResourceId.parse(capture.imageId());
-                        image = DumpLayout.recipeImageSrc(parsed.path());
+                        image = DumpLayout.recipeImageSrc(parsed.namespace(), parsed.path());
                     } catch (IllegalArgumentException ignored) {
                     }
                 }
             }
-            recipes.put(
-                    RecipeKey.scoped(category, capture.id()),
-                    RecipeNormalize.body(
-                            category,
-                            recipeLayoutSlots,
-                            capture.widgets(),
-                            capture.properties(),
-                            image,
-                            capture.imageW(),
-                            capture.imageH(),
-                            variable,
-                            variable ? slotsByCategory.getOrDefault(category, List.of()) : List.of(),
-                            i));
+            String scopedKey = RecipeKey.scoped(category, capture.id());
+            RecipeEntry body = RecipeNormalize.body(
+                    category,
+                    recipeLayoutSlots,
+                    capture.widgets(),
+                    capture.properties(),
+                    image,
+                    capture.imageW(),
+                    capture.imageH(),
+                    variable,
+                    variable ? slotsByCategory.getOrDefault(category, List.of()) : List.of(),
+                    i);
+            if (sink != null) {
+                sink.accept(scopedKey, body, layouts.get(category));
+            } else {
+                recipes.put(scopedKey, body);
+            }
         }
         return new Result(recipes, layouts, diagnostics);
     }

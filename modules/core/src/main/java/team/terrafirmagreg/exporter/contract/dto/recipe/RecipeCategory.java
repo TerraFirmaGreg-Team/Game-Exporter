@@ -11,7 +11,6 @@ import team.terrafirmagreg.exporter.contract.text.Display;
 
 @Builder
 public record RecipeCategory(
-        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
         String id,
 
         int order,

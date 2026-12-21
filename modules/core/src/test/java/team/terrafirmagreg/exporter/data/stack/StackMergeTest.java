@@ -25,8 +25,8 @@ class StackMergeTest {
 
     @Test
     void fluidNameLiteralFillsCanonicalKeyAndKeepsExtras() {
-        List<DumpText> tooltip = List.of(
-                DumpText.text("Si"), DumpText.text("Temperature: 1,800 K"), DumpText.text("TerraFirmaGreg"));
+        List<DumpText> tooltip =
+                List.of(DumpText.text("Si"), DumpText.text("Temperature: 1,800 K"), DumpText.text("TerraFirmaGreg"));
         StackEntry stack = FluidStackEntry.of(
                 "tfg:polysilicon", "tfg:polysilicon", tooltip, DumpText.text("Liquid Polysilicon"), null);
         List<DisplayFill> fills = new ArrayList<>();
@@ -60,8 +60,7 @@ class StackMergeTest {
         StackEntry stack = FluidStackEntry.of(
                 "minecraft:water",
                 "minecraft:water",
-                List.of(
-                        DumpText.translate("fluid.minecraft.water"), DumpText.text("Temperature: 293 K")),
+                List.of(DumpText.translate("fluid.minecraft.water"), DumpText.text("Temperature: 293 K")),
                 DumpText.translate("fluid.minecraft.water"),
                 null);
         List<DisplayFill> fills = new ArrayList<>();
@@ -90,11 +89,12 @@ class StackMergeTest {
 
     @Test
     void fluidLangKeyWinsOverTooltipExtras() {
-        StackEntry stack = FluidStackEntry.of(
-                "gtceu:tin_plasma", "gtceu:tin_plasma", List.of(), null, "fluid.gtceu.tin_plasma");
+        StackEntry stack =
+                FluidStackEntry.of("gtceu:tin_plasma", "gtceu:tin_plasma", List.of(), null, "fluid.gtceu.tin_plasma");
         List<DisplayFill> fills = new ArrayList<>();
         Map<String, FluidEntry> out = StackMerge.fluids(entries("gtceu:tin_plasma"), stacks(stack), fills);
-        assertEquals("fluid.gtceu.tin_plasma", out.get("gtceu:tin_plasma").display().name());
+        assertEquals(
+                "fluid.gtceu.tin_plasma", out.get("gtceu:tin_plasma").display().name());
         assertTrue(fills.isEmpty());
     }
 }

@@ -19,11 +19,41 @@ public record StorageOptions(
         boolean delete,
         boolean updateLatest,
         boolean dedup,
+        boolean allowVersionMismatch,
         int concurrency,
         EncodingPolicy encoding) {
 
     public StorageOptions {
         Objects.requireNonNull(encoding, "encoding");
+    }
+
+    public StorageOptions(
+            String type,
+            String dir,
+            String endpoint,
+            String bucket,
+            String prefix,
+            String region,
+            boolean pathStyle,
+            boolean delete,
+            boolean updateLatest,
+            boolean dedup,
+            int concurrency,
+            EncodingPolicy encoding) {
+        this(
+                type,
+                dir,
+                endpoint,
+                bucket,
+                prefix,
+                region,
+                pathStyle,
+                delete,
+                updateLatest,
+                dedup,
+                false,
+                concurrency,
+                encoding);
     }
 
     public StorageOptions(
@@ -62,11 +92,14 @@ public record StorageOptions(
                 envOr(cfg.prefix.get(), "DUMP_S3_PREFIX"),
                 envOr(cfg.region.get(), "DUMP_S3_REGION"),
                 cfg.pathStyle.get(),
-                cfg.delete.get(),
+                cfg.delete.get()
+                        && !"0".equals(env("DUMP_STORAGE_DELETE"))
+                        && !"false".equals(env("DUMP_STORAGE_DELETE")),
                 cfg.updateLatest.get()
                         && !"0".equals(env("DUMP_UPDATE_LATEST"))
                         && !"false".equals(env("DUMP_UPDATE_LATEST")),
                 cfg.dedup.get(),
+                cfg.allowVersionMismatch.get(),
                 cfg.concurrency.get(),
                 new EncodingPolicy(
                         DocumentCodec.parse(cfg.tableCodec.get()),

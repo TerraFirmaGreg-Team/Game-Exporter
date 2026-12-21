@@ -7,8 +7,7 @@ import lombok.experimental.UtilityClass;
 import team.terrafirmagreg.exporter.contract.dto.recipe.RecipeCategory;
 import team.terrafirmagreg.exporter.dump.DumpLayout;
 import team.terrafirmagreg.exporter.dump.artifact.ArtifactAddress;
-import team.terrafirmagreg.exporter.dump.io.DumpJson;
-import tools.jackson.databind.node.ObjectNode;
+import team.terrafirmagreg.exporter.dump.io.NdjsonScanners;
 
 @UtilityClass
 public class CategoryDump {
@@ -30,7 +29,9 @@ public class CategoryDump {
                                     category.workstations(),
                                     category.layout()));
         }
-        layout.writeNdjson(new ArtifactAddress.Root("registry/recipe_categories.ndjson"), (ObjectNode)
-                DumpJson.mapper().valueToTree(out));
+        layout.writeNdjsonRows(
+                new ArtifactAddress.Root("registry/recipe_categories.ndjson"),
+                out.entrySet(),
+                NdjsonScanners.treeObjects());
     }
 }

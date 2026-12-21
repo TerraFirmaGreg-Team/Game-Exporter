@@ -9,6 +9,10 @@ public record DumpText(String translate, String text, String keybind, List<DumpT
         return new DumpText(key, null, null, null, null);
     }
 
+    public static DumpText translate(String key, List<DumpText> with) {
+        return new DumpText(key, null, null, with == null || with.isEmpty() ? null : List.copyOf(with), null);
+    }
+
     public static DumpText text(String value) {
         return new DumpText(null, value, null, null, null);
     }

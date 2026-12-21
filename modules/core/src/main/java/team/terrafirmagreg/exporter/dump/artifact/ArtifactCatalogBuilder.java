@@ -50,15 +50,6 @@ public final class ArtifactCatalogBuilder {
         return descriptor;
     }
 
-    public synchronized ArtifactDescriptor commit(ArtifactDescriptor descriptor) {
-        Objects.requireNonNull(descriptor, "descriptor");
-        String key = descriptor.address().stableKey();
-        validateAvailable(descriptor.address(), descriptor.relativePath());
-        byAddress.put(key, descriptor);
-        byPath.put(descriptor.relativePath(), descriptor);
-        return descriptor;
-    }
-
     public synchronized ArtifactDescriptor remove(ArtifactAddress address) {
         ensureMutable();
         ArtifactDescriptor removed =

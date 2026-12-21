@@ -22,13 +22,11 @@ public record CardWidget(
         Boolean fullToEmpty,
         Integer textureW,
         Integer textureH,
-        List<String> tooltip,
         DumpText component,
         Integer color,
         Boolean shadow,
         List<DumpText> tooltipComponents) {
     public CardWidget {
-        tooltip = tooltip == null ? List.of() : List.copyOf(tooltip);
         tooltipComponents = tooltipComponents == null ? List.of() : List.copyOf(tooltipComponents);
     }
 
@@ -55,11 +53,10 @@ public record CardWidget(
                 null,
                 null,
                 null,
-                null,
                 null);
     }
 
-    public static CardWidget tip(int x, int y, int w, int h, List<String> tooltip, List<DumpText> components) {
+    public static CardWidget tip(int x, int y, int w, int h, List<DumpText> components) {
         return new CardWidget(
                 x,
                 y,
@@ -79,7 +76,6 @@ public record CardWidget(
                 null,
                 null,
                 null,
-                tooltip,
                 null,
                 null,
                 null,
@@ -89,7 +85,7 @@ public record CardWidget(
     public static CardWidget textAt(
             int x, int y, int w, int h, DumpText component, String plain, int color, boolean shadow) {
         return new CardWidget(
-                x, y, w, h, "text", null, plain, null, null, null, null, null, null, null, null, null, null, null, null,
+                x, y, w, h, "text", null, plain, null, null, null, null, null, null, null, null, null, null, null,
                 component, color, shadow, null);
     }
 
@@ -114,10 +110,112 @@ public record CardWidget(
                 null,
                 null,
                 null,
-                null,
                 component,
                 color,
                 shadow,
                 null);
+    }
+
+    public static CardWidget text(
+            int x,
+            int y,
+            int w,
+            int h,
+            String plain,
+            DumpText component,
+            Integer color,
+            Boolean shadow,
+            List<DumpText> tooltipComponents) {
+        return new CardWidget(
+                x,
+                y,
+                w,
+                h,
+                "text",
+                null,
+                plain,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                component,
+                color,
+                shadow,
+                tooltipComponents);
+    }
+
+    public static CardWidget texture(
+            int x,
+            int y,
+            int w,
+            int h,
+            String texture,
+            Integer u,
+            Integer v,
+            Integer regionW,
+            Integer regionH,
+            Integer time,
+            Boolean horizontal,
+            Boolean endToStart,
+            Boolean fullToEmpty,
+            Integer textureW,
+            Integer textureH,
+            List<DumpText> tooltipComponents) {
+        return new CardWidget(
+                x,
+                y,
+                w,
+                h,
+                time == null ? "texture" : "animated",
+                null,
+                null,
+                texture,
+                u,
+                v,
+                regionW,
+                regionH,
+                time,
+                horizontal,
+                endToStart,
+                fullToEmpty,
+                textureW,
+                textureH,
+                null,
+                null,
+                null,
+                tooltipComponents);
+    }
+
+    public CardWidget withInteraction(Interaction interaction) {
+        return new CardWidget(
+                x,
+                y,
+                w,
+                h,
+                role,
+                interaction,
+                text,
+                texture,
+                u,
+                v,
+                regionW,
+                regionH,
+                time,
+                horizontal,
+                endToStart,
+                fullToEmpty,
+                textureW,
+                textureH,
+                component,
+                color,
+                shadow,
+                tooltipComponents);
     }
 }

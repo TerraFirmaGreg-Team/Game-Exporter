@@ -73,7 +73,7 @@ public final class CategoryComponent implements ExportComponent {
         List<String> diagnostics = new ArrayList<>();
         RecipeSnapshot shared = context.find(RecipeStageKeys.CAPTURED).orElse(null);
         if (shared != null
-                && (!shared.recipes().isEmpty()
+                && (shared.recipeCount() > 0
                         || !shared.layouts().isEmpty()
                         || !shared.categoryIcons().isEmpty()
                         || !shared.diagnostics().isEmpty())) {

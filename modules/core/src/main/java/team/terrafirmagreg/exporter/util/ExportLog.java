@@ -18,6 +18,14 @@ public class ExportLog {
     private static final String DEFAULT_TAG = "export";
     private static final long PROGRESS_MIN_INTERVAL_MS = 1_000L;
     private static final int PROGRESS_MIN_PERCENT_STEP = 5;
+    private static final long PROGRESS_COUNT_STEP = 1_000L;
+
+    public static String humanMs(long ms) {
+        if (ms < 1_000) {
+            return ms + "ms";
+        }
+        return String.format(Locale.ROOT, "%.1fs", ms / 1_000.0);
+    }
 
     public static String component() {
         return COMPONENT.get();
@@ -164,7 +172,7 @@ public class ExportLog {
             long sinceEmitMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastEmitNs.get());
             boolean finished = total > 0 && percent >= 100 && lastPercent.get() < 100;
             if (total <= 0) {
-                if (sinceEmitMs >= PROGRESS_MIN_INTERVAL_MS) {
+                if (now - lastEmitted.get() >= PROGRESS_COUNT_STEP) {
                     emit(now, percent);
                 }
             } else if (finished
@@ -179,14 +187,29 @@ public class ExportLog {
             if (lastEmitted.get() == now) {
                 return;
             }
-            emit(now, total > 0 ? now * 100 / total : -1);
+            emit(now, total > 0 ? now * 100 / total : -1, true);
+        }
+
+        /** Test-visible emission state: count value of the last emitted progress line, -1 when never emitted. */
+        long emittedCount() {
+            return lastEmitted.get();
         }
 
         private void emit(long now, long percent) {
-            long previous = lastEmitNs.getAndSet(System.nanoTime());
-            long sinceMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - previous);
-            if (previous != 0 && sinceMs < 50 && percent < 100) {
-                return;
+            emit(now, percent, false);
+        }
+
+        private void emit(long now, long percent, boolean force) {
+            while (true) {
+                long emitNs = System.nanoTime();
+                long previous = lastEmitNs.get();
+                long sinceMs = TimeUnit.NANOSECONDS.toMillis(emitNs - previous);
+                if (!force && previous != 0 && sinceMs < 50 && percent < 100) {
+                    return;
+                }
+                if (lastEmitNs.compareAndSet(previous, emitNs)) {
+                    break;
+                }
             }
             if (percent >= 0) {
                 lastPercent.set(percent);

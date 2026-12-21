@@ -43,18 +43,6 @@ public final class RunTasks implements AutoCloseable {
         });
     }
 
-    public <T> CompletableFuture<T> supplyImage(ThrowingSupplier<T> task) {
-        CompletableFuture<T> out = new CompletableFuture<>();
-        submitImage(() -> {
-            try {
-                out.complete(task.get());
-            } catch (Throwable t) {
-                out.completeExceptionally(t);
-            }
-        });
-        return out;
-    }
-
     public static <T> T await(CompletableFuture<T> future) throws IOException {
         try {
             return future.join();
@@ -87,6 +75,10 @@ public final class RunTasks implements AutoCloseable {
 
     public int pendingCount() {
         return pool.pendingCount();
+    }
+
+    public int imageSlotsAvailable() {
+        return pool.imageSlotsAvailable();
     }
 
     public void reapCompleted() throws IOException {

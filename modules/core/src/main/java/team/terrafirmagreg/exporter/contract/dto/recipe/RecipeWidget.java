@@ -24,9 +24,6 @@ public record RecipeWidget(
         @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable Integer textureW,
         @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable Integer textureH,
 
-        @JsonInclude(JsonInclude.Include.NON_EMPTY) @Nullable
-        List<String> tooltip,
-
         @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable DumpText component,
         @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable Integer color,
         @JsonInclude(JsonInclude.Include.NON_NULL) @Nullable Boolean shadow,
@@ -37,7 +34,6 @@ public record RecipeWidget(
         if (type == null || type.isBlank()) {
             type = "widget";
         }
-        tooltip = tooltip == null ? List.of() : List.copyOf(tooltip);
         tooltipComponents = tooltipComponents == null ? List.of() : List.copyOf(tooltipComponents);
     }
 }

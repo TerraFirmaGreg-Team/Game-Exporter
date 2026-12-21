@@ -8,8 +8,7 @@ import lombok.experimental.UtilityClass;
 import team.terrafirmagreg.exporter.contract.dto.tab.TabEntry;
 import team.terrafirmagreg.exporter.dump.DumpLayout;
 import team.terrafirmagreg.exporter.dump.artifact.ArtifactAddress;
-import team.terrafirmagreg.exporter.dump.io.DumpJson;
-import tools.jackson.databind.node.ObjectNode;
+import team.terrafirmagreg.exporter.dump.io.NdjsonScanners;
 
 @UtilityClass
 public class TabDump {
@@ -29,7 +28,7 @@ public class TabDump {
                                     tabEntry.icon(),
                                     tabEntry.items() == null ? List.of() : tabEntry.items()));
         }
-        layout.writeNdjson(new ArtifactAddress.Root("registry/tabs.ndjson"), (ObjectNode)
-                DumpJson.mapper().valueToTree(out));
+        layout.writeNdjsonRows(
+                new ArtifactAddress.Root("registry/tabs.ndjson"), out.entrySet(), NdjsonScanners.treeObjects());
     }
 }

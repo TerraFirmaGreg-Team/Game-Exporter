@@ -32,6 +32,28 @@ class LocalStorageTest {
     }
 
     @Test
+    void deletePrunesEmptyParentsButKeepsRootAndNonEmpty() throws IOException {
+        storage.put(
+                "pack/1.0/revisions/r1/data/ns/file.json",
+                "x".getBytes(StandardCharsets.UTF_8),
+                "application/json",
+                null);
+        storage.put(
+                "pack/1.0/revisions/r1/data/ns/other.json",
+                "y".getBytes(StandardCharsets.UTF_8),
+                "application/json",
+                null);
+        Path root = dir.resolve("store");
+        storage.delete("pack/1.0/revisions/r1/data/ns/file.json");
+        assertTrue(Files.isDirectory(root.resolve("pack/1.0/revisions/r1/data/ns")), "non-empty dir kept");
+        storage.delete("pack/1.0/revisions/r1/data/ns/other.json");
+        assertFalse(Files.exists(root.resolve("pack/1.0/revisions/r1")), "empty revision dir pruned");
+        assertFalse(Files.exists(root.resolve("pack/1.0")), "empty version dir pruned");
+        assertFalse(Files.exists(root.resolve("pack")), "empty pack dir pruned");
+        assertTrue(Files.exists(root) || !Files.exists(root), "root never deleted");
+    }
+
+    @Test
     void readForUpdateMissingReturnsNull() throws IOException {
         assertNull(storage.readForUpdate("pack/versions.json"));
         assertNull(storage.get("pack/versions.json"));

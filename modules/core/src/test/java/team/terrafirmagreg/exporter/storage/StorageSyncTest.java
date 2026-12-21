@@ -20,11 +20,13 @@ import java.util.zip.GZIPInputStream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import team.terrafirmagreg.exporter.contract.dto.storage.ArtifactDescriptor;
 import team.terrafirmagreg.exporter.contract.dto.storage.ObjectsIndex;
 import team.terrafirmagreg.exporter.contract.dto.storage.PublishedSnapshot;
 import team.terrafirmagreg.exporter.contract.dto.storage.VersionsIndex;
+import team.terrafirmagreg.exporter.dump.io.Compression;
+import team.terrafirmagreg.exporter.dump.io.DocumentCodec;
 import team.terrafirmagreg.exporter.dump.io.DumpJson;
+import team.terrafirmagreg.exporter.dump.io.EncodingPolicy;
 import team.terrafirmagreg.exporter.storage.StorageTarget.StoredValue;
 import team.terrafirmagreg.exporter.storage.local.LocalStorage;
 
@@ -34,7 +36,10 @@ class StorageSyncTest {
     Path tmp;
 
     private Path dumpTree() throws IOException {
-        Path root = tmp.resolve("dump");
+        return dumpTreeAt(tmp.resolve("dump"));
+    }
+
+    private static Path dumpTreeAt(Path root) throws IOException {
         write(root.resolve("manifest.json"), "{\"pack\":{}}");
         write(root.resolve("schema/manifest.json"), "{}");
         write(root.resolve("lang/en_us.json"), "{\"a\":\"b\"}");
@@ -60,8 +65,31 @@ class StorageSyncTest {
         return new StorageOptions("local", "", "", "", "", "", false, delete, true, true, 4);
     }
 
+    private static StorageOptions options(boolean delete, boolean allowVersionMismatch) {
+        return new StorageOptions(
+                "local",
+                "",
+                "",
+                "",
+                "",
+                "",
+                false,
+                delete,
+                true,
+                true,
+                allowVersionMismatch,
+                4,
+                EncodingPolicy.defaults());
+    }
+
+    private static void writeManifest(Path root, String version) throws IOException {
+        String field = "latest".equals(version) ? "" : ",\"version\":\"" + version + "\"";
+        write(root.resolve("manifest.json"), "{\"pack\":{\"id\":\"pack\"" + field + "}}");
+    }
+
     private static StorageSync.Stats sync(StorageTarget target, Path root, String version, boolean delete)
             throws IOException {
+        writeManifest(root, version);
         return StorageSync.sync(target, new StorageJob(root, "pack", version, options(delete)));
     }
 
@@ -81,6 +109,15 @@ class StorageSyncTest {
         byte[] raw = target.get(indexKey);
         assertNotNull(raw, "snapshot index missing: " + indexKey);
         return DumpJson.mapper().readValue(gunzip(raw), ObjectsIndex.class);
+    }
+
+    private static void assertKey(ObjectsIndex index, String rel, String prefix, String suffix) {
+        String key = index.files().get(rel);
+        assertNotNull(key, "index entry missing: " + rel);
+        assertTrue(key.startsWith(prefix), key + " prefix for " + rel);
+        assertTrue(key.endsWith(suffix), key + " suffix for " + rel);
+        String sha = key.substring(prefix.length(), key.length() - suffix.length());
+        assertTrue(sha.matches("[0-9a-f]{64}"), sha + " content hash for " + rel);
     }
 
     private static PublishedSnapshot snapshot(StorageTarget target, String segment) throws IOException {
@@ -108,33 +145,99 @@ class StorageSyncTest {
         assertEquals(rootPrefix + "objects.json.gz", snap.index());
 
         ObjectsIndex index = objectsIndex(target, snap.index());
-        assertEquals(index.files().keySet(), index.artifacts().keySet());
         for (Map.Entry<String, String> file : index.files().entrySet()) {
             assertNotNull(target.get(file.getValue()), "payload missing: " + file.getValue());
         }
-        assertTrue(index.files().get("manifest.json").equals(rootPrefix + "manifest.json.gz"));
-        assertTrue(index.files().get("lang/en_us.json").equals(rootPrefix + "lang/en_us.json.gz"));
-        assertTrue(index.files().get("registry/items/tfc.json").equals(rootPrefix + "registry/items/tfc.json.gz"));
-        assertTrue(index.files().get("data/tfc/items/x.json").startsWith("pack/objects/tfc/"));
-        assertTrue(index.files().get("assets/tfc/textures/a.webp").startsWith("pack/objects/tfc/"));
 
-        ArtifactDescriptor manifest = index.artifacts().get("manifest.json");
-        assertEquals(ArtifactDescriptor.Codec.JSON, manifest.codec());
-        assertEquals(ArtifactDescriptor.Compression.GZIP, manifest.compression());
-        assertEquals(64, manifest.sha256().length());
-        assertTrue(manifest.bytes() > 0);
-        ArtifactDescriptor ndjson = index.artifacts().get("data/tfc/items/y.ndjson");
-        assertEquals(ArtifactDescriptor.Codec.JSON, ndjson.codec());
-        assertEquals(ArtifactDescriptor.Compression.GZIP, ndjson.compression());
-        assertTrue(index.files().get("data/tfc/items/y.ndjson").endsWith(".json.gz"));
-        ArtifactDescriptor webp = index.artifacts().get("assets/tfc/textures/a.webp");
-        assertEquals(ArtifactDescriptor.Codec.BINARY, webp.codec());
-        assertEquals(ArtifactDescriptor.Compression.NONE, webp.compression());
-        assertTrue(index.files().get("assets/tfc/textures/a.webp").endsWith(".webp"));
+        assertKey(index, "manifest.json", "pack/objects/manifest/", ".json.gz");
+        assertKey(index, "lang/en_us.json", "pack/objects/lang/", ".json.gz");
+        assertKey(index, "keybinds.json", "pack/objects/keybinds/", ".json.gz");
+        assertKey(index, "registry/items/tfc.json", "pack/objects/registry/", ".json.gz");
+        assertKey(index, "data/tfc/items/x.json", "pack/objects/data/", ".json.gz");
+        assertKey(index, "data/tfc/items/y.ndjson", "pack/objects/data/", ".ndjson.gz");
+        assertKey(index, "assets/tfc/textures/a.webp", "pack/objects/assets/", ".webp");
+        assertEquals(List.of(rootPrefix + "objects.json.gz"), target.listKeys(rootPrefix));
 
         assertTrue(target.listKeys("pack/").stream().noneMatch(k -> k.contains("/meta/") || k.contains("/schema/")));
         assertFalse(index.files().containsKey("meta/report.json"));
-        assertFalse(index.artifacts().containsKey("schema/manifest.json"));
+        assertFalse(index.files().containsKey("schema/manifest.json"));
+    }
+
+    @Test
+    void encodingPolicyControlsObjectExtensionAndCompression() throws IOException {
+        Path root = dumpTree();
+        writeManifest(root, "1.0.0");
+        LocalStorage target = new LocalStorage(tmp.resolve("store"));
+        EncodingPolicy encoding = new EncodingPolicy(DocumentCodec.NDJSON, Map.of(), Compression.NONE);
+        StorageOptions options =
+                new StorageOptions("local", "", "", "", "", "", false, false, true, true, false, 4, encoding);
+        StorageSync.sync(target, new StorageJob(root, "pack", "1.0.0", options));
+
+        PublishedSnapshot snap = snapshot(target, "1.0.0");
+        ObjectsIndex index = objectsIndex(target, snap.index());
+        assertKey(index, "manifest.json", "pack/objects/manifest/", ".json");
+        assertKey(index, "data/tfc/items/y.ndjson", "pack/objects/data/", ".ndjson");
+        assertKey(index, "assets/tfc/textures/a.webp", "pack/objects/assets/", ".webp");
+    }
+
+    @Test
+    void dedupDisabledKeepsPayloadsInsideRevision() throws IOException {
+        Path root = dumpTree();
+        writeManifest(root, "1.0.0");
+        LocalStorage target = new LocalStorage(tmp.resolve("store"));
+        StorageOptions inline = new StorageOptions("local", "", "", "", "", "", false, false, true, false, 4);
+        StorageSync.sync(target, new StorageJob(root, "pack", "1.0.0", inline));
+
+        PublishedSnapshot snap = snapshot(target, "1.0.0");
+        String rootPrefix = "pack/1.0.0/revisions/" + snap.revision() + "/";
+        ObjectsIndex index = objectsIndex(target, snap.index());
+        for (String key : index.files().values()) {
+            assertTrue(key.startsWith(rootPrefix), "payload outside revision: " + key);
+        }
+        assertTrue(target.listKeys("pack/objects/").isEmpty());
+        assertTrue(target.listKeys(rootPrefix).size() > 1);
+    }
+
+    @Test
+    void packVersionMismatchFailsBeforeUploads() throws IOException {
+        Path root = dumpTree();
+        writeManifest(root, "1.0.0");
+        LocalStorage target = new LocalStorage(tmp.resolve("store"));
+
+        PackVersionMismatchException thrown = assertThrows(
+                PackVersionMismatchException.class,
+                () -> StorageSync.sync(target, new StorageJob(root, "pack", "2.0.0", options(false))));
+
+        assertTrue(thrown.getMessage().contains("1.0.0"));
+        assertTrue(thrown.getMessage().contains("2.0.0"));
+        assertTrue(target.listKeys("pack/").isEmpty());
+    }
+
+    @Test
+    void allowedPackVersionMismatchPublishes() throws IOException {
+        Path root = dumpTree();
+        writeManifest(root, "1.0.0");
+        LocalStorage target = new LocalStorage(tmp.resolve("store"));
+
+        StorageSync.sync(target, new StorageJob(root, "pack", "2.0.0", options(false, true)));
+
+        assertNotNull(snapshot(target, "2.0.0"));
+        assertFalse(target.listKeys("pack/objects/manifest/").isEmpty());
+    }
+
+    @Test
+    void latestSegmentAcceptsMissingPackVersion() throws IOException {
+        Path root = dumpTree();
+        LocalStorage target = new LocalStorage(tmp.resolve("store"));
+
+        StorageSync.sync(target, new StorageJob(root, "pack", "latest", options(true)));
+
+        List<String> revisionKeys = target.listKeys("pack/latest/revisions/");
+        assertEquals(1, revisionKeys.size());
+        ObjectsIndex index = objectsIndex(target, revisionKeys.get(0));
+        for (String key : index.files().values()) {
+            assertNotNull(target.get(key), "latest payload pruned: " + key);
+        }
     }
 
     @Test
@@ -227,7 +330,8 @@ class StorageSyncTest {
 
     @Test
     void concurrentPublishMergesDifferentVersions() throws Exception {
-        Path root = dumpTree();
+        Path newerRoot = dumpTreeAt(tmp.resolve("dump-newer"));
+        Path olderRoot = dumpTreeAt(tmp.resolve("dump-older"));
         WrapTarget target = new WrapTarget(new LocalStorage(tmp.resolve("store")));
         target.casDelayMillis = 300;
 
@@ -238,13 +342,13 @@ class StorageSyncTest {
                 pool.submit(() -> {
                     ready.countDown();
                     start.await();
-                    sync(target, root, "0.13.18", false);
+                    sync(target, newerRoot, "0.13.18", false);
                     return null;
                 }),
                 pool.submit(() -> {
                     ready.countDown();
                     start.await();
-                    sync(target, root, "0.13.17", false);
+                    sync(target, olderRoot, "0.13.17", false);
                     return null;
                 }));
         assertTrue(ready.await(10, TimeUnit.SECONDS));
@@ -265,15 +369,17 @@ class StorageSyncTest {
     }
 
     @Test
-    void corruptPointerIsRejected() throws IOException {
+    void malformedPointerIsReplaced() throws IOException {
         Path root = dumpTree();
         LocalStorage target = new LocalStorage(tmp.resolve("store"));
         target.put(
                 "pack/" + StorageSync.VERSIONS, "{not json".getBytes(StandardCharsets.UTF_8), "application/json", null);
-        IOException thrown = assertThrows(IOException.class, () -> sync(target, root, "1.0.0", false));
-        assertTrue(thrown.getMessage().contains("versions.json")
-                || thrown.getMessage().contains("Corrupt"));
-        assertArrayEquals("{not json".getBytes(StandardCharsets.UTF_8), target.get("pack/" + StorageSync.VERSIONS));
+        sync(target, root, "1.0.0", false);
+        VersionsIndex merged = versions(target);
+        assertEquals("pack", merged.pack());
+        assertEquals(List.of("1.0.0"), merged.versions());
+        assertEquals("1.0.0", merged.latest());
+        assertNotNull(merged.snapshots().get("1.0.0"));
     }
 
     @Test
@@ -288,14 +394,33 @@ class StorageSyncTest {
 
         String firstTree = "pack/1.0.0/revisions/" + first.revision() + "/";
         int firstTreeKeys = target.listKeys(firstTree).size();
+        String firstLangObject = objectsIndex(target, first.index()).files().get("lang/en_us.json");
         write(root.resolve("lang/en_us.json"), "{\"a\":\"changed\"}");
         StorageSync.Stats stats = sync(target, root, "1.0.0", true);
-        assertEquals(3 + firstTreeKeys, stats.deleted());
+        assertEquals(3 + firstTreeKeys + 1, stats.deleted());
+        assertNull(target.get(firstLangObject));
         assertNull(target.get("pack/1.0.0/orphan.bin"));
         assertNull(target.get("pack/1.0.0/lang/legacy.ndjson.gz"));
         assertNull(target.get("pack/1.0.0/objects.json.gz"));
         assertNull(target.get(first.index()), "unreferenced revision kept");
         assertNotNull(snapshot(target, "1.0.0"));
+        Path storeRoot = tmp.resolve("store");
+        assertFalse(
+                Files.exists(storeRoot.resolve(firstTree.substring(0, firstTree.length() - 1))),
+                "unreferenced revision dir removed");
+    }
+
+    @Test
+    void deleteOptionSweepsPreexistingEmptyRevisionDirs() throws IOException {
+        Path root = dumpTree();
+        LocalStorage target = new LocalStorage(tmp.resolve("store"));
+        sync(target, root, "1.0.0", false);
+        Path storeRoot = tmp.resolve("store");
+        Files.createDirectories(storeRoot.resolve("pack/1.0.0/revisions/deadbeef/data/ns"));
+        sync(target, root, "1.0.0", true);
+        assertFalse(
+                Files.exists(storeRoot.resolve("pack/1.0.0/revisions/deadbeef")),
+                "pre-existing empty revision dir swept");
     }
 
     @Test
@@ -317,6 +442,25 @@ class StorageSyncTest {
         assertNotNull(target.get(older.index()), "other-version revision pruned");
         assertNotNull(target.get(olderObject), "shared object pruned");
         assertNotNull(target.get(olderPayload), "other-version payload pruned");
+        assertNotNull(snapshot(target, "0.13.18"));
+    }
+
+    @Test
+    void deleteOptionCollectsObjectsAcrossAllLiveRevisionIndexes() throws IOException {
+        Path root = dumpTree();
+        LocalStorage target = new LocalStorage(tmp.resolve("store"));
+        sync(target, root, "0.13.17", false);
+        write(root.resolve("data/tfc/items/only-018.json"), "{\"id\":\"only-018\"}");
+        sync(target, root, "0.13.18", false);
+        PublishedSnapshot first = snapshot(target, "0.13.18");
+        String droppedObject = objectsIndex(target, first.index()).files().get("data/tfc/items/only-018.json");
+        assertNotNull(target.get(droppedObject));
+
+        Files.delete(root.resolve("data/tfc/items/only-018.json"));
+        sync(target, root, "0.13.18", true);
+
+        assertNull(target.get(droppedObject), "orphan object kept with other live versions present");
+        assertNotNull(snapshot(target, "0.13.17"));
         assertNotNull(snapshot(target, "0.13.18"));
     }
 
@@ -379,6 +523,25 @@ class StorageSyncTest {
     }
 
     @Test
+    void publishMergesPreexistingVersionsAndSnapshots() throws IOException {
+        Path root = dumpTree();
+        LocalStorage target = new LocalStorage(tmp.resolve("store"));
+        String oldRevision = "0".repeat(64);
+        PublishedSnapshot oldSnapshot = new PublishedSnapshot(
+                oldRevision, "2024-01-01T00:00:00Z", "pack/0.13.9/revisions/" + oldRevision + "/objects.json.gz");
+        VersionsIndex existing = new VersionsIndex("pack", "0.13.9", List.of("0.13.9"), Map.of("0.13.9", oldSnapshot));
+        target.put("pack/" + StorageSync.VERSIONS, DumpJson.toCanonicalJsonBytes(existing), "application/json", null);
+
+        sync(target, root, "0.13.18", false);
+
+        VersionsIndex merged = versions(target);
+        assertEquals(List.of("0.13.9", "0.13.18"), merged.versions());
+        assertEquals("0.13.18", merged.latest());
+        assertEquals(oldSnapshot, merged.snapshots().get("0.13.9"));
+        assertNotNull(merged.snapshots().get("0.13.18"));
+    }
+
+    @Test
     void versionsIndexTracksLatest() throws IOException {
         Path root = dumpTree();
         LocalStorage target = new LocalStorage(tmp.resolve("store"));
@@ -431,6 +594,7 @@ class StorageSyncTest {
         LocalStorage target = new LocalStorage(tmp.resolve("store"));
         StorageOptions noLatest = new StorageOptions("local", "", "", "", "", "", false, false, false, true, 4);
         sync(target, root, "0.13.18", false);
+        writeManifest(root, "0.14.0");
         StorageSync.sync(target, new StorageJob(root, "pack", "0.14.0", noLatest));
         VersionsIndex versions = versions(target);
         assertEquals("0.13.18", versions.latest());

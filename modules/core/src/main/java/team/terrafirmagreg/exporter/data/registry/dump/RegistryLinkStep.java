@@ -24,6 +24,7 @@ import team.terrafirmagreg.exporter.dump.DumpLayout;
 import team.terrafirmagreg.exporter.dump.artifact.ArtifactAddress;
 import team.terrafirmagreg.exporter.dump.document.CatalogDump;
 import team.terrafirmagreg.exporter.dump.io.DumpJson;
+import team.terrafirmagreg.exporter.dump.io.NdjsonScanners;
 import team.terrafirmagreg.exporter.engine.report.RunMetrics;
 import team.terrafirmagreg.exporter.engine.run.ExecutionOutputs;
 import team.terrafirmagreg.exporter.engine.run.RunScope;
@@ -96,20 +97,27 @@ public class RegistryLinkStep {
                 }
                 String base = "registry/" + kind + "/" + namespace;
                 writes.add(scope.tasks().run(() -> {
-                    layout.writeNdjson(new ArtifactAddress.Root(base + ".ndjson"), shardRoot);
+                    layout.writeNdjsonRows(
+                            new ArtifactAddress.Root(base + ".ndjson"), shardRoot, NdjsonScanners.rowObjects());
                     if (tooltipsRoot != null) {
-                        layout.writeNdjson(new ArtifactAddress.Root(base + ".tooltips.ndjson"), tooltipsRoot);
+                        layout.writeNdjsonRows(
+                                new ArtifactAddress.Root(base + ".tooltips.ndjson"),
+                                tooltipsRoot,
+                                NdjsonScanners.rowObjects());
                     }
                     if (usesRoot != null) {
-                        layout.writeNdjson(new ArtifactAddress.Root(base + ".uses.ndjson"), EdgeTable.intern(usesRoot));
+                        layout.writeNdjsonRows(
+                                new ArtifactAddress.Root(base + ".uses.ndjson"), usesRoot, EdgeTable::scan);
                     }
                 }));
             }
             String mergedBase = "registry/" + kind;
             writes.add(scope.tasks().run(() -> {
-                layout.writeNdjson(new ArtifactAddress.Root(mergedBase + ".ndjson"), mergedShard);
+                layout.writeNdjsonRows(
+                        new ArtifactAddress.Root(mergedBase + ".ndjson"), mergedShard, NdjsonScanners.rowObjects());
                 if (mergedIcons != null && !mergedIcons.isEmpty()) {
-                    layout.writeNdjson(new ArtifactAddress.Root(mergedBase + ".icons.ndjson"), mergedIcons);
+                    layout.writeNdjsonRows(
+                            new ArtifactAddress.Root(mergedBase + ".icons.ndjson"), mergedIcons, SpritePages::scan);
                 }
             }));
         }

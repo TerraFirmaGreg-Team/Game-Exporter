@@ -14,6 +14,7 @@ import team.terrafirmagreg.exporter.contract.dto.recipe.RecipeSlot;
 import team.terrafirmagreg.exporter.contract.dto.recipe.RecipeWidget;
 import team.terrafirmagreg.exporter.contract.id.ResourceId;
 import team.terrafirmagreg.exporter.contract.ref.TaggedReference;
+import team.terrafirmagreg.exporter.data.recipe.spool.RecipeSpool;
 import team.terrafirmagreg.exporter.engine.demand.ResourceDemand;
 
 @Builder
@@ -23,7 +24,9 @@ public record RecipeSnapshot(
         Map<String, RecipeCategoryLayout> layouts,
         ResourceDemand demand,
         List<String> diagnostics,
-        Map<String, String> categoryIcons) {
+        Map<String, String> categoryIcons,
+        RecipeSpool spool,
+        int recipeCount) {
     public RecipeSnapshot {
         recipes =
                 recipes == null ? Map.of() : Collections.unmodifiableMap(new Object2ObjectLinkedOpenHashMap<>(recipes));
@@ -34,6 +37,15 @@ public record RecipeSnapshot(
         categoryIcons = categoryIcons == null
                 ? Map.of()
                 : Collections.unmodifiableMap(new Object2ObjectLinkedOpenHashMap<>(categoryIcons));
+    }
+
+    public RecipeSnapshot(
+            Map<String, RecipeEntry> recipes,
+            Map<String, RecipeCategoryLayout> layouts,
+            ResourceDemand demand,
+            List<String> diagnostics,
+            Map<String, String> categoryIcons) {
+        this(recipes, layouts, demand, diagnostics, categoryIcons, null, recipes == null ? 0 : recipes.size());
     }
 
     public RecipeSnapshot(
@@ -63,7 +75,7 @@ public record RecipeSnapshot(
         return b.build();
     }
 
-    private static void collect(RecipeEntry recipeEntry, ResourceDemand.Builder b) {
+    public static void collect(RecipeEntry recipeEntry, ResourceDemand.Builder b) {
         if (recipeEntry == null) {
             return;
         }

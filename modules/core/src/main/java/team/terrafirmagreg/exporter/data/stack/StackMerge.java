@@ -14,6 +14,7 @@ import team.terrafirmagreg.exporter.contract.id.ResourceId;
 import team.terrafirmagreg.exporter.contract.id.StackId;
 import team.terrafirmagreg.exporter.contract.text.*;
 import team.terrafirmagreg.exporter.data.stack.capture.FluidStackEntry;
+import team.terrafirmagreg.exporter.data.stack.capture.ItemStackEntry;
 import team.terrafirmagreg.exporter.data.stack.capture.StackEntry;
 import tools.jackson.databind.JsonNode;
 
@@ -89,6 +90,10 @@ public class StackMerge {
                 captured != null ? tooltipExcept(stack.tooltip(), captured) : extraTooltip(stack.tooltip());
         String langKey = stack.langKey();
         Map<String, List<DumpText>> mods = extraTooltipMods(stack.tooltipMods());
+        String capturedKey = stack instanceof ItemStackEntry item ? item.displayKey() : null;
+        if (DisplayKeys.isLangKey(capturedKey)) {
+            return Display.of(capturedKey, extra, mods);
+        }
         String hoverNameLangKey = bareTranslateName(composed);
         if (hoverNameLangKey != null) {
             return Display.of(hoverNameLangKey, extra, mods);

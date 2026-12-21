@@ -132,7 +132,42 @@ public final class LocalStorage implements StorageTarget {
     @Override
     public void delete(String key) throws IOException {
         requests.increment("DELETE");
-        Files.deleteIfExists(resolve(key));
+        Path file = resolve(key);
+        Files.deleteIfExists(file);
+        pruneEmptyParents(file.getParent());
+    }
+
+    @Override
+    public void pruneEmptyContainers(String prefix) throws IOException {
+        Path base = resolve(prefix.isEmpty() ? "." : prefix);
+        if (!Files.isDirectory(base)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(base)) {
+            List<Path> dirs = walk.filter(Files::isDirectory)
+                    .filter(d -> !d.equals(root))
+                    .sorted(java.util.Comparator.reverseOrder())
+                    .toList();
+            for (Path d : dirs) {
+                try {
+                    Files.delete(d);
+                } catch (IOException e) {
+
+                }
+            }
+        }
+    }
+
+    private void pruneEmptyParents(Path dir) throws IOException {
+        Path current = dir;
+        while (current != null && !current.equals(root) && current.startsWith(root)) {
+            try {
+                Files.delete(current);
+            } catch (IOException e) {
+                return;
+            }
+            current = current.getParent();
+        }
     }
 
     @Override

@@ -16,19 +16,17 @@ import java.util.concurrent.CompletableFuture;
 import lombok.experimental.UtilityClass;
 import team.terrafirmagreg.exporter.assets.lang.KeybindsAssembler;
 import team.terrafirmagreg.exporter.assets.lang.LangAssembler;
-import team.terrafirmagreg.exporter.assets.lang.LangMerge;
 import team.terrafirmagreg.exporter.assets.lang.LangSnapshot;
 import team.terrafirmagreg.exporter.assets.lang.LangSource;
 import team.terrafirmagreg.exporter.contract.text.DisplayFill;
 import team.terrafirmagreg.exporter.contract.text.LangAdditions;
 import team.terrafirmagreg.exporter.dump.DumpLayout;
 import team.terrafirmagreg.exporter.dump.artifact.ArtifactAddress;
-import team.terrafirmagreg.exporter.dump.io.DumpJson;
+import team.terrafirmagreg.exporter.dump.io.NdjsonScanners;
 import team.terrafirmagreg.exporter.engine.run.RunScope;
 import team.terrafirmagreg.exporter.engine.run.RunTasks;
 import team.terrafirmagreg.exporter.engine.spec.options.ModIdFilter;
 import team.terrafirmagreg.exporter.util.ExportLog;
-import tools.jackson.databind.node.ObjectNode;
 
 @UtilityClass
 public class LangDump {
@@ -83,7 +81,6 @@ public class LangDump {
         Map<String, Set<String>> namespaceLanguages = new TreeMap<>();
         Map<String, Map<String, String>> mergedLangs = new Object2ObjectLinkedOpenHashMap<>();
         Map<String, Map<String, Map<String, String>>> extrasByLang = extras == null ? Map.of() : extras.byLang();
-        Map<String, String> english = null;
         for (LangSource source : live) {
             if (!source.isAvailable()) {
                 continue;
@@ -108,10 +105,13 @@ public class LangDump {
                 assembled.add(scope.tasks().supply(() -> LangAssembler.assemble(lang, live, scope)));
             }
         }
+        Map<String, String> canonicalStrings = null;
         for (int i = 0; i < ordered.size(); i++) {
             String lang = ordered.get(i);
             LangSnapshot snapshot = RunTasks.await(assembled.get(i));
-            snapshot = LangAssembler.applyDisplayFills(snapshot, displayFills, keybinds, lang);
+            boolean canonical = "en_us".equals(lang);
+            snapshot = LangAssembler.applyDisplayFills(
+                    snapshot, displayFills, keybinds, lang, canonical ? null : canonicalStrings);
             Map<String, Map<String, String>> additions = extrasByLang.get(lang);
             snapshot = LangAssembler.applyExtras(snapshot, additions);
             Map<String, String> strings = snapshot.mutableStrings();
@@ -136,10 +136,8 @@ public class LangDump {
                 }
             }
             keybinds.putAll(snapshot.keybinds());
-            if ("en_us".equals(lang)) {
-                english = new Object2ObjectLinkedOpenHashMap<>(strings);
-            } else if (english != null) {
-                LangMerge.dropSameAsCanonical(strings, english);
+            if (canonical) {
+                canonicalStrings = strings;
             }
             if (!strings.isEmpty()) {
                 mergedLangs.put(lang, strings);
@@ -164,8 +162,8 @@ public class LangDump {
         if (layout == null || merged.isEmpty()) {
             return;
         }
-        layout.writeNdjson(new ArtifactAddress.Root("keybinds.ndjson"), (ObjectNode)
-                DumpJson.mapper().valueToTree(merged));
+        layout.writeNdjsonRows(
+                new ArtifactAddress.Root("keybinds.ndjson"), merged.entrySet(), NdjsonScanners.strings());
     }
 
     private static String keybindOwner(String name, Set<String> namespaces) {

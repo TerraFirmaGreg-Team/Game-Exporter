@@ -25,7 +25,7 @@ public abstract class SceneTextCaptureMixin {
         if (text == null || !SceneCapture.suppressed()) {
             return;
         }
-        gameExporter$capture(font, DumpText.text(text), null, font.width(text), x, y, color, shadow, cir);
+        gameExporter$capture(font, DumpTexts.textOrKey(text), null, font.width(text), x, y, color, shadow, cir);
     }
 
     @Inject(

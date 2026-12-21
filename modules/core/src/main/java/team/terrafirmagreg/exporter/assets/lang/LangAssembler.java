@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import lombok.experimental.UtilityClass;
 import team.terrafirmagreg.exporter.contract.text.DisplayFill;
 import team.terrafirmagreg.exporter.contract.text.DisplayKeys;
@@ -37,6 +38,15 @@ public class LangAssembler {
 
     public static LangSnapshot applyDisplayFills(
             LangSnapshot snapshot, List<DisplayFill> fills, Map<String, String> keybinds, String lang) {
+        return applyDisplayFills(snapshot, fills, keybinds, lang, null);
+    }
+
+    public static LangSnapshot applyDisplayFills(
+            LangSnapshot snapshot,
+            List<DisplayFill> fills,
+            Map<String, String> keybinds,
+            String lang,
+            Map<String, String> fallback) {
         if (snapshot == null) {
             snapshot = LangSnapshot.empty();
         }
@@ -46,11 +56,24 @@ public class LangAssembler {
         Map<String, String> strings = snapshot.mutableStrings();
         Map<String, String> binds = keybinds == null ? Map.of() : keybinds;
         boolean canonical = "en_us".equals(lang);
+        Function<String, String> lookup = canonical || fallback == null
+                ? strings::get
+                : key -> {
+                    String own = strings.get(key);
+                    return own != null ? own : fallback.get(key);
+                };
         for (DisplayFill fill : fills) {
             if (fill == null) {
                 continue;
             }
-            String formatted = DumpTextFormat.format(fill.name(), strings::get, binds);
+            String formatted = DumpTextFormat.format(fill.name(), lookup, binds);
+            if (!canonical
+                    && fallback != null
+                    && formatted != null
+                    && formatted.equals(fallback.get(fill.key()))
+                    && !isKeyReference(strings.get(fill.key()))) {
+                continue;
+            }
             if (formatted == null || formatted.isBlank() || formatted.contains("%s") || formatted.contains("%1$s")) {
                 continue;
             }
@@ -71,7 +94,7 @@ public class LangAssembler {
     }
 
     private static boolean isKeyReference(String value) {
-        return value.indexOf(' ') < 0 && DisplayKeys.isLangKey(value);
+        return value != null && value.indexOf(' ') < 0 && DisplayKeys.isLangKey(value);
     }
 
     public static LangSnapshot applyExtras(LangSnapshot snapshot, Map<String, Map<String, String>> extras) {

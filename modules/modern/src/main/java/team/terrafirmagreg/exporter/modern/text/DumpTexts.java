@@ -2,10 +2,11 @@ package team.terrafirmagreg.exporter.modern.text;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 import lombok.experimental.UtilityClass;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
@@ -13,13 +14,101 @@ import net.minecraft.network.chat.contents.KeybindContents;
 import net.minecraft.network.chat.contents.LiteralContents;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.util.FormattedCharSequence;
+import team.terrafirmagreg.exporter.contract.text.ConcatRecovery;
 import team.terrafirmagreg.exporter.contract.text.DumpText;
+import team.terrafirmagreg.exporter.contract.text.RenderedKeys;
 
 @UtilityClass
 public class DumpTexts {
 
+    private static final int SOURCES_CAP = 500_000;
     private static final Map<FormattedCharSequence, Component> SOURCES =
-            Collections.synchronizedMap(new WeakHashMap<>());
+            Collections.synchronizedMap(new LinkedHashMap<FormattedCharSequence, Component>(1024, 0.75f, true) {
+                @java.io.Serial
+                private static final long serialVersionUID = 1L;
+
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<FormattedCharSequence, Component> eldest) {
+                    return size() > SOURCES_CAP;
+                }
+            });
+
+    private static volatile RenderedKeys renderedKeys;
+
+    private static RenderedKeys rendered() {
+        RenderedKeys index = renderedKeys;
+        if (index == null) {
+            synchronized (DumpTexts.class) {
+                index = renderedKeys;
+                if (index == null) {
+                    Map<String, String> storage = null;
+                    try {
+                        storage = Language.getInstance().getLanguageData();
+                    } catch (Throwable ignored) {
+                    }
+                    index = RenderedKeys.of(storage);
+                    renderedKeys = index;
+                }
+            }
+        }
+        return index;
+    }
+
+    public static DumpText translatedOrNull(String text) {
+        return text == null
+                ? null
+                : ConcatRecovery.recover(text, () -> rendered().translationFor(text));
+    }
+
+    public static DumpText textOrKey(String text) {
+        if (text == null) {
+            return null;
+        }
+        DumpText recovered = translatedOrNull(text);
+        return recovered != null ? recovered : DumpText.text(text);
+    }
+
+    public static DumpText orTranslate(DumpText node) {
+        if (node == null || keyed(node)) {
+            return node;
+        }
+        DumpText recovered = translatedOrNull(plain(node));
+        return recovered != null ? recovered : node;
+    }
+
+    public static boolean keyed(DumpText node) {
+        if (node == null) {
+            return false;
+        }
+        if (node.translate() != null || node.keybind() != null) {
+            return true;
+        }
+        return keyedAll(node.with()) || keyedAll(node.extra());
+    }
+
+    private static boolean keyedAll(List<DumpText> nodes) {
+        return nodes != null && nodes.stream().anyMatch(DumpTexts::keyed);
+    }
+
+    public static String bareTranslatableKey(Component component) {
+        if (component == null) {
+            return null;
+        }
+        if (component.getContents() instanceof TranslatableContents translatable) {
+            Object[] args = translatable.getArgs();
+            if ((args == null || args.length == 0) && component.getSiblings().isEmpty()) {
+                String key = translatable.getKey();
+                return key == null || key.isBlank() ? null : key;
+            }
+            return null;
+        }
+        if (component.getContents() instanceof LiteralContents literal
+                && literal.text().isEmpty()
+                && component.getSiblings().size() == 1) {
+            return bareTranslatableKey(component.getSiblings().get(0));
+        }
+        return null;
+    }
 
     public static DumpText of(Component component) {
         return of(component, Style.EMPTY, false);
@@ -112,8 +201,8 @@ public class DumpTexts {
         return sequence == null ? null : SOURCES.get(sequence);
     }
 
-    public static void clearSources() {
-        SOURCES.clear();
+    public static int sourceCount() {
+        return SOURCES.size();
     }
 
     public static DumpText sequenceOrComponent(FormattedCharSequence sequence) {
@@ -121,7 +210,7 @@ public class DumpTexts {
             return null;
         }
         Component source = componentOf(sequence);
-        return source != null ? ofStyled(source) : sequence(sequence);
+        return source != null ? ofStyled(source) : orTranslate(sequence(sequence));
     }
 
     public static DumpText sequence(FormattedCharSequence sequence) {

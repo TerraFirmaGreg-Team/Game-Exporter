@@ -116,8 +116,13 @@ class EmiCardPatcher {
 
     private static List<CardWidget> mergeTexts(List<CardWidget> widgets, List<SceneCapture.DrawnText> drawn) {
         List<CardWidget> merged = new ArrayList<>(widgets);
+        boolean added = appendDrawnTexts(merged, drawn);
+        return added ? merged : null;
+    }
+
+    private static boolean appendDrawnTexts(List<CardWidget> merged, List<SceneCapture.DrawnText> texts) {
         boolean added = false;
-        for (SceneCapture.DrawnText text : drawn) {
+        for (SceneCapture.DrawnText text : texts) {
             if (DumpTexts.empty(text.payload()) || SceneCapture.progressText(text.payload())) {
                 continue;
             }
@@ -137,7 +142,7 @@ class EmiCardPatcher {
                     text.shadow()));
             added = true;
         }
-        return added ? merged : null;
+        return added;
     }
 
     private static List<CardWidget> mergeInfoTexts(
@@ -167,7 +172,7 @@ class EmiCardPatcher {
                 plain.append('\n');
             }
             firstPart = false;
-            DumpText node = DumpTexts.ofStyled(paragraph);
+            DumpText node = DumpTexts.orTranslate(DumpTexts.ofStyled(paragraph));
             if (node != null) {
                 parts.add(node);
             }
@@ -191,24 +196,7 @@ class EmiCardPatcher {
                     top.shadow()));
             added = true;
         }
-        for (SceneCapture.DrawnText text : free) {
-            if (DumpTexts.empty(text.payload()) || SceneCapture.progressText(text.payload())) {
-                continue;
-            }
-            int x = text.x() - EmiRecipeGui.MARGIN;
-            int y = text.y() - EmiRecipeGui.MARGIN;
-            if (hasTextAt(merged, x, y)) {
-                continue;
-            }
-            merged.add(CardWidget.textAt(
-                    x,
-                    y,
-                    Math.max(1, text.w()),
-                    Math.max(1, text.h()),
-                    text.payload(),
-                    text.plain(),
-                    text.color(),
-                    text.shadow()));
+        if (appendDrawnTexts(merged, free)) {
             added = true;
         }
         return added ? merged : null;
@@ -277,6 +265,28 @@ class EmiCardPatcher {
 
     static Map<String, Map<String, Object>> stripSharedFrameBaked(
             Map<String, Map<String, Object>> scenes, Map<String, String> imageSrcs) {
+        Map<String, List<String>> byImage = recipesByImage(imageSrcs);
+        boolean stripped = false;
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>(scenes);
+        for (List<String> recipeIds : byImage.values()) {
+            if (recipeIds.size() < 2) {
+                continue;
+            }
+            if (!entitySetsDiverge(scenes, recipeIds)) {
+                continue;
+            }
+            for (String recipeId : recipeIds) {
+                Map<String, Object> cleaned = stripBakedRows(out.get(recipeId));
+                if (cleaned != null) {
+                    out.put(recipeId, cleaned);
+                    stripped = true;
+                }
+            }
+        }
+        return stripped ? out : scenes;
+    }
+
+    private static Map<String, List<String>> recipesByImage(Map<String, String> imageSrcs) {
         Map<String, List<String>> recipesByImage = new HashMap<>();
         for (Map.Entry<String, String> e : imageSrcs.entrySet()) {
             if (e.getValue() != null) {
@@ -285,62 +295,58 @@ class EmiCardPatcher {
                         .add(e.getKey());
             }
         }
-        boolean stripped = false;
-        Map<String, Map<String, Object>> out = new LinkedHashMap<>(scenes);
-        for (List<String> recipeIds : recipesByImage.values()) {
-            if (recipeIds.size() < 2) {
-                continue;
-            }
-            List<Set<String>> perRecipe = new ArrayList<>(recipeIds.size());
-            for (String recipeId : recipeIds) {
-                Map<String, Object> scene = scenes.get(recipeId);
-                Object rows = scene == null ? null : scene.get("entities");
-                Set<String> ids = new HashSet<>();
-                if (rows instanceof List<?> list) {
-                    for (Object row : list) {
-                        if (row instanceof Map<?, ?> map && map.get("id") instanceof String id) {
-                            ids.add(id);
-                        }
-                    }
-                }
-                perRecipe.add(ids);
-            }
-            Set<String> first = perRecipe.get(0);
-            boolean divergent = first.isEmpty() || perRecipe.stream().anyMatch(ids -> !ids.equals(first));
-            if (!divergent) {
-                continue;
-            }
-            for (String recipeId : recipeIds) {
-                Map<String, Object> scene = out.get(recipeId);
-                Object rows = scene == null ? null : scene.get("entities");
-                if (!(rows instanceof List<?> list)) {
-                    continue;
-                }
-                List<Object> cleaned = new ArrayList<>(list.size());
-                boolean changed = false;
-                for (Object row : list) {
-                    if (row instanceof Map<?, ?> map && Boolean.TRUE.equals(map.get("baked"))) {
-                        Map<String, Object> copy = new LinkedHashMap<>();
-                        for (Map.Entry<?, ?> e : map.entrySet()) {
-                            if (e.getKey() instanceof String key && e.getValue() != null) {
-                                copy.put(key, e.getValue());
-                            }
-                        }
-                        copy.remove("baked");
-                        cleaned.add(copy);
-                        changed = true;
-                    } else {
-                        cleaned.add(row);
-                    }
-                }
-                if (changed) {
-                    Map<String, Object> copy = new LinkedHashMap<>(scene);
-                    copy.put("entities", cleaned);
-                    out.put(recipeId, copy);
-                    stripped = true;
+        return recipesByImage;
+    }
+
+    private static boolean entitySetsDiverge(Map<String, Map<String, Object>> scenes, List<String> recipeIds) {
+        List<Set<String>> perRecipe = new ArrayList<>(recipeIds.size());
+        for (String recipeId : recipeIds) {
+            perRecipe.add(entityIds(scenes.get(recipeId)));
+        }
+        Set<String> first = perRecipe.getFirst();
+        return first.isEmpty() || perRecipe.stream().anyMatch(ids -> !ids.equals(first));
+    }
+
+    private static Set<String> entityIds(Map<String, Object> scene) {
+        Object rows = scene == null ? null : scene.get("entities");
+        Set<String> ids = new HashSet<>();
+        if (rows instanceof List<?> list) {
+            for (Object row : list) {
+                if (row instanceof Map<?, ?> map && map.get("id") instanceof String id) {
+                    ids.add(id);
                 }
             }
         }
-        return stripped ? out : scenes;
+        return ids;
+    }
+
+    private static Map<String, Object> stripBakedRows(Map<String, Object> scene) {
+        Object rows = scene == null ? null : scene.get("entities");
+        if (!(rows instanceof List<?> list)) {
+            return null;
+        }
+        List<Object> cleaned = new ArrayList<>(list.size());
+        boolean changed = false;
+        for (Object row : list) {
+            if (row instanceof Map<?, ?> map && Boolean.TRUE.equals(map.get("baked"))) {
+                Map<String, Object> copy = new LinkedHashMap<>();
+                for (Map.Entry<?, ?> e : map.entrySet()) {
+                    if (e.getKey() instanceof String key && e.getValue() != null) {
+                        copy.put(key, e.getValue());
+                    }
+                }
+                copy.remove("baked");
+                cleaned.add(copy);
+                changed = true;
+            } else {
+                cleaned.add(row);
+            }
+        }
+        if (!changed) {
+            return null;
+        }
+        Map<String, Object> copy = new LinkedHashMap<>(scene);
+        copy.put("entities", cleaned);
+        return copy;
     }
 }

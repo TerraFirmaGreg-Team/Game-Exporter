@@ -39,7 +39,8 @@ class EmiSlotInteraction {
             chance = EmiStackKinds.chance(stack);
             alternatives = alternatives(stack, id);
         }
-        return new Interaction(EmiStackKinds.slotKind(slot, stack), id, amount, chance, alternatives);
+        return new Interaction(
+                EmiStackKinds.slotKind(slot, stack), id, amount, chance, alternatives, EmiSlotPaint.candidacy(slot));
     }
 
     static List<TaggedReference> alternatives(EmiIngredient ingredient, String primaryId) {

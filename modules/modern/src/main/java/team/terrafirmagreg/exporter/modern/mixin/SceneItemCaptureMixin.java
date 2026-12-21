@@ -31,37 +31,24 @@ public abstract class SceneItemCaptureMixin {
             CallbackInfo ci) {
         GuiGraphics self = (GuiGraphics) (Object) this;
         Matrix4f pose = self.pose().last().pose();
-        SceneCapture.recordItem(
-                stack, Math.round(x * pose.m00() + pose.m30()), Math.round(y * pose.m11() + pose.m31()));
-        if (SceneCapture.suppressed()) {
+        int itemX = Math.round(x * pose.m00() + pose.m30());
+        int itemY = Math.round(y * pose.m11() + pose.m31());
+        SceneCapture.recordItem(stack, itemX, itemY);
+        if (!SceneCapture.nestedItemRender() && SceneCapture.suppressItemAt(itemX + 8.0, itemY + 8.0)) {
+            SceneCapture.recordSuppressedContent(itemX, itemY, 16.0 * pose.m00(), 16.0 * pose.m11());
             ci.cancel();
         }
     }
 
-    private boolean gameExporter$decorations;
-
     @Inject(
             method =
                     "renderItemDecorations(Lnet/minecraft/client/gui/Font;Lnet/minecraft/world/item/ItemStack;IILjava/lang/String;)V",
-            at = @At("HEAD"))
+            at = @At("HEAD"),
+            cancellable = true)
     private void gameExporter$sceneDecorations(Font font, ItemStack stack, int x, int y, String text, CallbackInfo ci) {
         if (!SceneCapture.suppressed()) {
             return;
         }
-        SceneCapture.decorationScope();
-        gameExporter$decorations = true;
-    }
-
-    @Inject(
-            method =
-                    "renderItemDecorations(Lnet/minecraft/client/gui/Font;Lnet/minecraft/world/item/ItemStack;IILjava/lang/String;)V",
-            at = @At("RETURN"))
-    private void gameExporter$sceneDecorationsEnd(
-            Font font, ItemStack stack, int x, int y, String text, CallbackInfo ci) {
-        if (!gameExporter$decorations) {
-            return;
-        }
-        gameExporter$decorations = false;
-        SceneCapture.decorationScopeEnd();
+        ci.cancel();
     }
 }
